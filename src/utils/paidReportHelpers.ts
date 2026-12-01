@@ -41,7 +41,10 @@ export function formatManFromWon(won?: number | null): string {
 }
 
 export function isAgreedComplete(report: Pick<PaidReportListItem, 'disclaimerAgreed' | 'refundPolicyAgreed'>): boolean {
-  return report.disclaimerAgreed === true && report.refundPolicyAgreed === true;
+  // 구 스키마/API에서 refundPolicyAgreed가 null이면 면책 동의만으로 완료로 본다.
+  if (report.disclaimerAgreed !== true) return false;
+  if (report.refundPolicyAgreed == null) return true;
+  return report.refundPolicyAgreed === true;
 }
 
 export function isViewed(report: Pick<PaidReportListItem, 'firstViewedAt' | 'viewCount'>): boolean {
