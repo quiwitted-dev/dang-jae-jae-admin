@@ -33,6 +33,12 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, toggleSidebar }) => {
       ],
     },
     {
+      title: '결제 관리',
+      subItems: [
+        { name: '리포트 결제 내역', path: '/admin/paid-reports' },
+      ],
+    },
+    {
       title: '가격 관리',
       subItems: [
         { name: '가격 승인', path: '/admin/price' },
