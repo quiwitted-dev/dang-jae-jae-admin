@@ -590,3 +590,82 @@ export interface InquiryDetailResponse {
   message?: string;
   error?: string;
 }
+
+// ─── 유료 리포트 결제 내역 (UserPaidReport) ───
+
+export type PaidReportViewedFilter = "all" | "viewed" | "unviewed";
+
+export type PaidReportPeriodFilter = "7d" | "1m" | "all" | "custom";
+
+export interface PaidReportUser {
+  id: string;
+  nickname: string;
+  email?: string | null;
+  phoneNumber?: string | null;
+  isDeleted?: boolean;
+}
+
+/** 목록용 — 스냅샷 본문 제외 */
+export interface PaidReportListItem {
+  id: string;
+  userId: string;
+  orderId: string;
+  paymentKey: string;
+  paidAmount: number;
+  siteAId: string;
+  siteBId: string;
+  siteAName?: string | null;
+  siteBName?: string | null;
+  disclaimerAgreed: boolean;
+  refundPolicyAgreed: boolean;
+  agreedAt: string;
+  termsVersion: string;
+  userIp?: string | null;
+  userAgent?: string | null;
+  firstViewedAt?: string | null;
+  viewCount: number;
+  engineVersion: string;
+  createdAt: string;
+  updatedAt: string;
+  user?: PaidReportUser;
+}
+
+/** 상세용 — 결제 당시 입력·산출 스냅샷 포함 */
+export interface PaidReportDetail extends PaidReportListItem {
+  inputSnapshot?: Record<string, unknown> | unknown[] | null;
+  resultSnapshot?: Record<string, unknown> | unknown[] | null;
+}
+
+export interface PaidReportListResponse {
+  success: boolean;
+  reports?: PaidReportListItem[];
+  pagination?: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+  counts?: {
+    all: number;
+    viewed: number;
+    unviewed: number;
+  };
+  error?: string;
+}
+
+export interface PaidReportDetailResponse {
+  success: boolean;
+  report?: PaidReportDetail;
+  error?: string;
+  message?: string;
+}
+
+export interface PaidReportListParams {
+  keyword?: string;
+  period?: PaidReportPeriodFilter;
+  from?: string;
+  to?: string;
+  viewed?: PaidReportViewedFilter;
+  page?: number;
+  limit?: number;
+}

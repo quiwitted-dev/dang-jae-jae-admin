@@ -14,6 +14,7 @@ import ExcelUploadPage from './pages/api-data/ExcelUploadPage';
 import SeoulUpdateHistoryPage from './pages/api-data/SeoulUpdateHistoryPage';
 import NoticeDetectPage from './pages/api-data/NoticeDetectPage';
 import InquiriesPage from './pages/admin/InquiriesPage';
+import PaidReportsPage from './pages/admin/PaidReportsPage';
 
 function App() {
   return (
@@ -38,6 +39,9 @@ function App() {
 
               {/* 1:1 문의 관리 */}
               <Route path="admin/inquiries" element={<InquiriesPage />} />
+
+              {/* 결제 관리 */}
+              <Route path="admin/paid-reports" element={<PaidReportsPage />} />
 
               {/* 가격 관리 */}
               <Route path="admin/price" element={<PricePage />} />

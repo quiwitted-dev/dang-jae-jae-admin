@@ -35,6 +35,9 @@ import type {
   InquiryStatus,
   InquiryListResponse,
   InquiryDetailResponse,
+  PaidReportListParams,
+  PaidReportListResponse,
+  PaidReportDetailResponse,
 } from "../types";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
@@ -352,6 +355,69 @@ export const adminApi = {
       { answer }
     );
     return response.data;
+  },
+
+  // 유료 리포트 결제 내역 목록
+  getPaidReports: async (params?: PaidReportListParams): Promise<PaidReportListResponse> => {
+    const filtered: Record<string, string | number> = {};
+    if (params) {
+      if (params.keyword?.trim()) filtered.keyword = params.keyword.trim();
+      if (params.period && params.period !== "custom") filtered.period = params.period;
+      if (params.period === "custom") {
+        if (params.from) filtered.from = params.from;
+        if (params.to) filtered.to = params.to;
+      }
+      if (params.viewed && params.viewed !== "all") filtered.viewed = params.viewed;
+      if (params.page) filtered.page = params.page;
+      if (params.limit) filtered.limit = params.limit;
+    }
+    const response = await apiClient.get<PaidReportListResponse>("/api/admin/paid-reports", {
+      params: filtered,
+    });
+    return response.data;
+  },
+
+  // 유료 리포트 결제 상세 (스냅샷 포함)
+  getPaidReportById: async (id: string): Promise<PaidReportDetailResponse> => {
+    const response = await apiClient.get<PaidReportDetailResponse>(
+      `/api/admin/paid-reports/${id}`
+    );
+    return response.data;
+  },
+
+  // 유료 리포트 결제 내역 CSV 다운로드 (법적 증적)
+  exportPaidReportsCsv: async (
+    params?: Omit<PaidReportListParams, "page" | "limit">
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const filtered: Record<string, string> = {};
+    if (params) {
+      if (params.keyword?.trim()) filtered.keyword = params.keyword.trim();
+      if (params.period && params.period !== "custom") filtered.period = params.period;
+      if (params.period === "custom") {
+        if (params.from) filtered.from = params.from;
+        if (params.to) filtered.to = params.to;
+      }
+      if (params.viewed && params.viewed !== "all") filtered.viewed = params.viewed;
+    }
+    const response = await apiClient.get("/api/admin/paid-reports/export", {
+      params: filtered,
+      responseType: "blob",
+      timeout: 120000,
+    });
+
+    const disposition = response.headers["content-disposition"] as string | undefined;
+    let filename = `paid-reports-${new Date().toISOString().slice(0, 10)}.csv`;
+    if (disposition) {
+      const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+      const plainMatch = disposition.match(/filename="?([^";\n]+)"?/i);
+      if (utf8Match?.[1]) {
+        filename = decodeURIComponent(utf8Match[1]);
+      } else if (plainMatch?.[1]) {
+        filename = plainMatch[1];
+      }
+    }
+
+    return { blob: response.data, filename };
   },
 };
 
