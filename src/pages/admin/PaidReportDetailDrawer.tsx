@@ -87,7 +87,7 @@ const PaidReportDetailDrawer: React.FC<PaidReportDetailDrawerProps> = ({
 
         <div className="fixed inset-0 overflow-hidden">
           <div className="absolute inset-0 overflow-hidden">
-            <div className="pointer-events-none fixed inset-y-0 right-0 flex max-w-full pl-0 sm:pl-10">
+            <div className="pointer-events-none fixed inset-y-0 right-0 flex h-full max-h-[100dvh] max-w-full pl-0 sm:pl-10">
               <Transition.Child
                 as={Fragment}
                 enter="transform transition ease-in-out duration-300"
@@ -97,9 +97,9 @@ const PaidReportDetailDrawer: React.FC<PaidReportDetailDrawerProps> = ({
                 leaveFrom="translate-x-0"
                 leaveTo="translate-x-full"
               >
-                <Dialog.Panel className="pointer-events-auto w-screen max-w-3xl">
-                  <div className="flex h-full flex-col bg-white shadow-xl">
-                    <div className="border-b border-gray-200 px-5 py-4">
+                <Dialog.Panel className="pointer-events-auto flex h-full w-screen max-w-3xl flex-col">
+                  <div className="flex h-full min-h-0 flex-col bg-white shadow-xl">
+                    <div className="shrink-0 border-b border-gray-200 px-5 py-4">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <Dialog.Title className="text-lg font-semibold text-gray-900">
@@ -169,7 +169,10 @@ const PaidReportDetailDrawer: React.FC<PaidReportDetailDrawerProps> = ({
                       </div>
                     </div>
 
-                    <div className="relative flex-1 overflow-y-auto px-5 py-4">
+                    <div
+                      className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
+                      style={{ WebkitOverflowScrolling: 'touch' }}
+                    >
                       {copyMessage && (
                         <div className="mb-3 rounded-md bg-green-50 px-3 py-2 text-sm text-green-800">
                           {copyMessage}
