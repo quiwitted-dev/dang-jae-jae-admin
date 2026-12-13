@@ -25,7 +25,46 @@ const FIELD_LABELS: Record<string, string> = {
   buildingCoverageRatio: '건폐율(%)',
   volumeRatio: '용적률(%)',
   buildingHeight: '건물높이(m)',
+  unitsUnder60M2: '60㎡ 미만 분양',
+  units60To85M2: '60~85㎡ 분양',
+  unitsOver85M2: '85㎡ 초과 분양',
+  rentalUnitsUnder40M2: '40㎡ 미만 임대',
+  rentalUnits40To50M2: '40~50㎡ 임대',
+  rentalUnitsOver50M2: '50㎡ 초과 임대',
   ownerCount: '소유자수',
+};
+
+const VISION_ROWS: { key: string; label: string }[] = [
+  { key: 'stageRaw', label: '판독 단계' },
+  { key: 'areaSqm', label: '정비구역면적(㎡)' },
+  { key: 'newConstructionTotal', label: '신축세대수' },
+  { key: 'salesTotal', label: '분양세대수' },
+  { key: 'salesUnder60', label: '60㎡ 미만 분양' },
+  { key: 'sales60to85', label: '60~85㎡ 분양' },
+  { key: 'salesOver85', label: '85㎡ 초과 분양' },
+  { key: 'rentalTotal', label: '임대세대수' },
+  { key: 'rentalUnder40', label: '40㎡ 미만 임대' },
+  { key: 'rental40to50', label: '40~50㎡ 임대' },
+  { key: 'rentalOver50', label: '50㎡ 초과 임대' },
+  { key: 'far', label: '용적률(%)' },
+  { key: 'bcr', label: '건폐율(%)' },
+  { key: 'floorsAbove', label: '지상층수' },
+  { key: 'floorsBelow', label: '지하층수' },
+];
+
+const formatReading = (value: unknown) => {
+  if (value == null || value === '') return '—';
+  return String(value);
+};
+
+const readVision = (candidate: NoticeCandidate) => {
+  if (candidate.vision && typeof candidate.vision === 'object') return candidate.vision;
+  const meta = candidate.metaJson;
+  if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+    const vision = (meta as { vision?: NoticeCandidate['vision'] }).vision;
+    if (vision && typeof vision === 'object') return vision;
+  }
+  return null;
 };
 
 const EDITABLE_FIELD_KEYS = Object.keys(FIELD_LABELS);
@@ -126,8 +165,9 @@ export const collectUpdateItems = (candidate: NoticeCandidate): NoticeCandidateU
   return collected;
 };
 
-const toEditableUpdates = (candidate: NoticeCandidate): NoticeCandidateUpdateItem[] =>
-  collectUpdateItems(candidate).map((item) => ({
+const toEditableUpdates = (candidate: NoticeCandidate): NoticeCandidateUpdateItem[] => {
+  const defaultStage = String(candidate.source || '').toUpperCase() === 'SIBO' ? '' : '통합심의통과';
+  return collectUpdateItems(candidate).map((item) => ({
     ...item,
     fromStage:
       pickString(item, ['fromStage', 'previousStage', 'oldStage', 'currentStage']) ||
@@ -136,37 +176,13 @@ const toEditableUpdates = (candidate: NoticeCandidate): NoticeCandidateUpdateIte
     toStage:
       pickString(item, ['toStage', 'newStage', 'proposedStage', 'targetStage']) ||
       item.toStage ||
-      '통합심의통과',
+      defaultStage,
     renovationZoneName:
       pickString(item, ['renovationZoneName', 'projectName', 'name', 'title']) ||
       item.renovationZoneName ||
       '',
     fields: normalizeFields(item.fields),
   }));
-
-const siteToUpdateItem = (site: NoticeSiteSearchItem): NoticeCandidateUpdateItem => {
-  const fields: Record<string, NoticeFieldDiff> = {};
-  EDITABLE_FIELD_KEYS.forEach((key) => {
-    const current = site[key];
-    if (current !== undefined && current !== null && current !== '') {
-      fields[key] = { before: current as string | number, after: current as string | number };
-    } else {
-      fields[key] = { before: null, after: null };
-    }
-  });
-
-  return {
-    publicRenovationDataId: site.id,
-    renovationZoneName:
-      site.renovationZoneName || site.projectName || site.address || '선택한 사업',
-    projectName: site.projectName,
-    district: site.district,
-    originalId: site.originalId,
-    businessNumber: site.businessNumber || site.originalId,
-    fromStage: site.currentStage || '',
-    toStage: '통합심의통과',
-    fields,
-  };
 };
 
 interface NoticeDetectDetailModalProps {
@@ -204,6 +220,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   const debouncedSiteQuery = useDebounce(siteQuery, 350);
   const [siteResults, setSiteResults] = useState<NoticeSiteSearchItem[]>([]);
   const [siteSearching, setSiteSearching] = useState(false);
+  const [matchingSite, setMatchingSite] = useState(false);
 
   useEffect(() => {
     if (!candidate) return;
@@ -251,7 +268,9 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 
   if (!candidate) return null;
 
-  const busy = updating || savingContent || savingDraft || uploading;
+  const busy = updating || savingContent || savingDraft || uploading || matchingSite;
+  const vision = readVision(candidate);
+  const canApply = updates.some((item) => item.publicRenovationDataId && item.unmatched !== true);
 
   const updateItemField = (index: number, patch: Partial<NoticeCandidateUpdateItem>) => {
     setUpdates((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -281,13 +300,32 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     setUpdates((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const addSite = (site: NoticeSiteSearchItem) => {
-    setUpdates((prev) => {
-      if (prev.some((item) => item.publicRenovationDataId === site.id)) return prev;
-      return [...prev, siteToUpdateItem(site)];
-    });
-    setSiteQuery('');
-    setSiteResults([]);
+  const chooseSite = async (site: NoticeSiteSearchItem) => {
+    if (candidate.status === 'APPLIED') {
+      setLocalError('이미 반영된 고시입니다. 판독 수치는 위에서 확인할 수 있습니다.');
+      return;
+    }
+    const originalId = site.originalId || site.businessNumber;
+    if (!originalId) {
+      setLocalError('선택한 사업에 고유번호가 없습니다.');
+      return;
+    }
+    setMatchingSite(true);
+    setLocalError(null);
+    try {
+      const updated = await seoulNoticeCandidatesApi.matchSite(candidate.id, originalId);
+      if (updated) {
+        onCandidateChange(updated);
+        setUpdates(toEditableUpdates(updated));
+        setContent(getCandidateText(updated) || content);
+      }
+      setSiteQuery('');
+      setSiteResults([]);
+    } catch (err: any) {
+      setLocalError(err?.response?.data?.error || err?.message || '사업장 매칭에 실패했습니다.');
+    } finally {
+      setMatchingSite(false);
+    }
   };
 
   const handleSaveAndParse = async () => {
@@ -406,7 +444,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
           {candidate.status !== 'APPLIED' && (
             <button
               type="button"
-              disabled={busy || updates.length === 0}
+              disabled={busy || !canApply}
               onClick={() =>
                 onStatusChange(candidate.id, 'APPLIED', {
                   content,
@@ -517,12 +555,40 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
             </h4>
           </div>
 
+          {vision?.isHousingProject === false ? (
+            <div className="mb-3 rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
+              주거 분양 계획이 없어 수치를 반영하지 않습니다.
+              {vision.housingSkipReason ? ` ${vision.housingSkipReason}` : ''}
+            </div>
+          ) : vision ? (
+            <div className="mb-3 rounded-md border border-blue-100 bg-blue-50 p-3">
+              <p className="text-sm font-medium text-gray-900">판독 수치</p>
+              <p className="mt-1 text-xs text-gray-600">
+                {[vision.dong, vision.jibeon].filter(Boolean).join(' ') || '위치 없음'}
+                {vision.rentalUnconfirmed ? ' · 임대세대수 미확정' : ''}
+              </p>
+              <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs sm:grid-cols-3">
+                {VISION_ROWS.map((row) => (
+                  <div key={row.key} className="flex justify-between gap-2 border-b border-blue-100 py-1">
+                    <dt className="text-gray-500">{row.label}</dt>
+                    <dd className="font-medium text-gray-900">
+                      {formatReading(vision[row.key as keyof typeof vision])}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-2 text-xs text-gray-500">
+                사업을 고르면 이 지번이 그 사업장으로 기억되어 다음 고시부터 자동으로 붙습니다.
+              </p>
+            </div>
+          ) : null}
+
           <div className="mb-3">
             <input
               type="text"
               value={siteQuery}
               onChange={(e) => setSiteQuery(e.target.value)}
-              placeholder="사업명/구역명으로 검색해 추가"
+              placeholder="사업명/구역명으로 검색해 매칭"
               className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             {siteSearching && (
@@ -531,13 +597,23 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                 검색 중...
               </p>
             )}
+            {matchingSite && (
+              <p className="text-xs text-gray-500 mt-1 flex items-center gap-1">
+                <ArrowPathIcon className="h-3.5 w-3.5 animate-spin" />
+                사업장에 판독 수치를 붙이는 중...
+              </p>
+            )}
+            {!siteSearching && debouncedSiteQuery.trim().length >= 2 && siteResults.length === 0 && (
+              <p className="mt-1 text-xs text-gray-500">검색 결과가 없습니다.</p>
+            )}
             {siteResults.length > 0 && (
               <div className="mt-2 border border-gray-200 rounded-md max-h-40 overflow-y-auto">
                 {siteResults.map((site) => (
                   <button
                     key={site.id}
                     type="button"
-                    onClick={() => addSite(site)}
+                    disabled={matchingSite}
+                    onClick={() => chooseSite(site)}
                     className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 border-b border-gray-100 last:border-0"
                   >
                     <div className="font-medium text-gray-900">
@@ -554,7 +630,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 
           {updates.length === 0 ? (
             <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-4 text-sm text-gray-600">
-              아직 반영할 사업이 없습니다. 원문 파싱을 하거나, 위에서 사업을 검색해 추가하세요.
+              아직 반영할 사업이 없습니다. 위에서 사업명으로 검색해 매칭하세요.
             </div>
           ) : (
             <div className="space-y-4">
@@ -682,7 +758,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                 {
                   renovationZoneName: '',
                   fromStage: '',
-                  toStage: '통합심의통과',
+                  toStage: String(candidate.source || '').toUpperCase() === 'SIBO' ? '' : '통합심의통과',
                   fields: EDITABLE_FIELD_KEYS.reduce<Record<string, NoticeFieldDiff>>((acc, key) => {
                     acc[key] = { before: null, after: null };
                     return acc;

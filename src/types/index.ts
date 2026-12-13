@@ -451,6 +451,28 @@ export interface NoticeCandidate {
   siteUpdates?: NoticeCandidateUpdateItem[];
   applyPreview?: NoticeCandidateUpdateItem[] | Record<string, unknown>;
   parsedResult?: Record<string, unknown> | NoticeCandidateUpdateItem[];
+  vision?: {
+    isHousingProject?: boolean;
+    housingSkipReason?: string | null;
+    dong?: string | null;
+    jibeon?: string | null;
+    stageRaw?: string | null;
+    areaSqm?: number | null;
+    far?: number | null;
+    bcr?: number | null;
+    floorsAbove?: number | null;
+    floorsBelow?: number | null;
+    newConstructionTotal?: number | null;
+    salesTotal?: number | null;
+    salesUnder60?: number | null;
+    sales60to85?: number | null;
+    salesOver85?: number | null;
+    rentalTotal?: number | null;
+    rentalUnder40?: number | null;
+    rental40to50?: number | null;
+    rentalOver50?: number | null;
+    rentalUnconfirmed?: boolean;
+  } | null;
   [key: string]: unknown;
 }
 
