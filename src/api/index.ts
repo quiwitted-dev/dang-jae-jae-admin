@@ -946,6 +946,22 @@ export const seoulNoticeCandidatesApi = {
     return extractNoticeCandidateDetail(response.data);
   },
 
+  /** 시보 후보에 사업장을 기억시키고 판독 수치로 변경값을 다시 만든다 */
+  matchSite: async (id: string, originalId: string): Promise<NoticeCandidate | null> => {
+    const response = await apiClient.patch<NoticeCandidateUpdateResponse>(
+      `/api/admin/seoul-notices/candidates/${id}`,
+      {
+        status: 'REVIEWING',
+        matchedOriginalId: originalId,
+      },
+      { timeout: 60000 }
+    );
+    if (!response.data?.success) {
+      throw new Error(response.data?.error || '사업장 매칭에 실패했습니다.');
+    }
+    return extractNoticeCandidateDetail(response.data);
+  },
+
   /** 사업장 검색 (반영 대상 선택) */
   searchSites: async (query: string): Promise<NoticeSiteSearchItem[]> => {
     const q = query.trim();
@@ -964,8 +980,8 @@ export const seoulNoticeCandidatesApi = {
     };
 
     const endpoints = [
+      { url: '/api/admin/seoul-sites', params: { q, limit: 20 } },
       { url: '/api/admin/public-renovation', params: { q, search: q, keyword: q, limit: 20 } },
-      { url: '/api/admin/seoul-sites', params: { q, search: q, keyword: q, limit: 20 } },
     ];
 
     let lastError: any = null;
