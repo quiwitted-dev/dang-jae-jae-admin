@@ -31,7 +31,7 @@ const FIELD_LABELS: Record<string, string> = {
   rentalUnitsUnder40M2: '40㎡ 미만 임대',
   rentalUnits40To50M2: '40~50㎡ 임대',
   rentalUnitsOver50M2: '50㎡ 초과 임대',
-  ownerCount: '소유자수',
+  ownerCount: '토지등소유자',
 };
 
 const VISION_ROWS: { key: string; label: string }[] = [
@@ -43,6 +43,7 @@ const VISION_ROWS: { key: string; label: string }[] = [
   { key: 'sales60to85', label: '60~85㎡ 분양' },
   { key: 'salesOver85', label: '85㎡ 초과 분양' },
   { key: 'rentalTotal', label: '임대세대수' },
+  { key: 'ownerCount', label: '토지등소유자' },
   { key: 'rentalUnder40', label: '40㎡ 미만 임대' },
   { key: 'rental40to50', label: '40~50㎡ 임대' },
   { key: 'rentalOver50', label: '50㎡ 초과 임대' },
@@ -221,6 +222,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   const [siteResults, setSiteResults] = useState<NoticeSiteSearchItem[]>([]);
   const [siteSearching, setSiteSearching] = useState(false);
   const [matchingSite, setMatchingSite] = useState(false);
+  const [creatingSite, setCreatingSite] = useState(false);
 
   useEffect(() => {
     if (!candidate) return;
@@ -268,7 +270,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 
   if (!candidate) return null;
 
-  const busy = updating || savingContent || savingDraft || uploading || matchingSite;
+  const busy = updating || savingContent || savingDraft || uploading || matchingSite || creatingSite;
   const vision = readVision(candidate);
   const canApply = updates.some((item) => item.publicRenovationDataId && item.unmatched !== true);
 
@@ -325,6 +327,31 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
       setLocalError(err?.response?.data?.error || err?.message || '사업장 매칭에 실패했습니다.');
     } finally {
       setMatchingSite(false);
+    }
+  };
+
+  const createSite = async () => {
+    if (candidate.status === 'APPLIED') {
+      setLocalError('이미 반영된 고시입니다.');
+      return;
+    }
+    const named = updates.find((item) => String(item.renovationZoneName || item.projectName || '').trim());
+    const projectName = String(named?.renovationZoneName || named?.projectName || candidate.title || '').trim();
+    setCreatingSite(true);
+    setLocalError(null);
+    try {
+      const updated = await seoulNoticeCandidatesApi.createSite(candidate.id, projectName || undefined);
+      if (updated) {
+        onCandidateChange(updated);
+        setUpdates(toEditableUpdates(updated));
+        setContent(getCandidateText(updated) || content);
+      }
+      setSiteQuery('');
+      setSiteResults([]);
+    } catch (err: any) {
+      setLocalError(err?.response?.data?.error || err?.message || '새 사업장 등록에 실패했습니다.');
+    } finally {
+      setCreatingSite(false);
     }
   };
 
@@ -604,7 +631,18 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
               </p>
             )}
             {!siteSearching && debouncedSiteQuery.trim().length >= 2 && siteResults.length === 0 && (
-              <p className="mt-1 text-xs text-gray-500">검색 결과가 없습니다.</p>
+              <p className="mt-1 text-xs text-gray-500">검색 결과가 없습니다. 아래 버튼으로 새 사업장을 등록할 수 있습니다.</p>
+            )}
+            {String(candidate.source || '').toUpperCase() === 'SIBO' && candidate.status !== 'APPLIED' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={createSite}
+                className="mt-2 inline-flex items-center gap-1 px-3 py-2 text-sm border border-blue-200 text-blue-700 rounded-md hover:bg-blue-50 disabled:opacity-50"
+              >
+                <PlusIcon className="h-4 w-4" />
+                {creatingSite ? '등록 중...' : '새 사업장으로 등록'}
+              </button>
             )}
             {siteResults.length > 0 && (
               <div className="mt-2 border border-gray-200 rounded-md max-h-40 overflow-y-auto">
@@ -630,7 +668,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 
           {updates.length === 0 ? (
             <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-4 text-sm text-gray-600">
-              아직 반영할 사업이 없습니다. 위에서 사업명으로 검색해 매칭하세요.
+              아직 반영할 사업이 없습니다. 사업장을 검색해 매칭하거나, 새 사업장으로 등록하세요.
             </div>
           ) : (
             <div className="space-y-4">

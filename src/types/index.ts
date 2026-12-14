@@ -472,6 +472,7 @@ export interface NoticeCandidate {
     rental40to50?: number | null;
     rentalOver50?: number | null;
     rentalUnconfirmed?: boolean;
+    ownerCount?: number | null;
   } | null;
   [key: string]: unknown;
 }

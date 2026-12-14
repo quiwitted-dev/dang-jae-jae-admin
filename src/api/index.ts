@@ -946,6 +946,23 @@ export const seoulNoticeCandidatesApi = {
     return extractNoticeCandidateDetail(response.data);
   },
 
+  /** 맞는 카드가 없으면 이 고시 판독으로 새 서울 사업장을 만들고 붙인다 */
+  createSite: async (id: string, projectName?: string): Promise<NoticeCandidate | null> => {
+    const response = await apiClient.patch<NoticeCandidateUpdateResponse>(
+      `/api/admin/seoul-notices/candidates/${id}`,
+      {
+        status: 'REVIEWING',
+        createSite: true,
+        ...(projectName ? { projectName } : {}),
+      },
+      { timeout: 60000 }
+    );
+    if (!response.data?.success) {
+      throw new Error(response.data?.error || '새 사업장 등록에 실패했습니다.');
+    }
+    return extractNoticeCandidateDetail(response.data);
+  },
+
   /** 시보 후보에 사업장을 기억시키고 판독 수치로 변경값을 다시 만든다 */
   matchSite: async (id: string, originalId: string): Promise<NoticeCandidate | null> => {
     const response = await apiClient.patch<NoticeCandidateUpdateResponse>(
