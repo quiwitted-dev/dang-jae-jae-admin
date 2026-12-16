@@ -473,6 +473,18 @@ export interface NoticeCandidate {
     rentalOver50?: number | null;
     rentalUnconfirmed?: boolean;
     ownerCount?: number | null;
+    zoneLabel?: string | null;
+    zones?: Array<{
+      zoneLabel?: string | null;
+      changed?: boolean | null;
+      dong?: string | null;
+      jibeon?: string | null;
+      areaSqm?: number | null;
+      newConstructionTotal?: number | null;
+      salesTotal?: number | null;
+      rentalTotal?: number | null;
+      ownerCount?: number | null;
+    }> | null;
   } | null;
   [key: string]: unknown;
 }

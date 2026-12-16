@@ -589,7 +589,14 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
             </div>
           ) : vision ? (
             <div className="mb-3 rounded-md border border-blue-100 bg-blue-50 p-3">
-              <p className="text-sm font-medium text-gray-900">판독 수치</p>
+              <p className="text-sm font-medium text-gray-900">
+                {vision.zoneLabel ? `${vision.zoneLabel} 수치` : '판독 수치'}
+              </p>
+              {vision.zoneLabel ? (
+                <p className="mt-1 text-xs text-blue-800">
+                  이 항목은 이 구역 숫자만 보여 줍니다. 모아타운 전체 합계가 아닙니다.
+                </p>
+              ) : null}
               <p className="mt-1 text-xs text-gray-600">
                 {[vision.dong, vision.jibeon].filter(Boolean).join(' ') || '위치 없음'}
                 {vision.rentalUnconfirmed ? ' · 임대세대수 미확정' : ''}
@@ -604,6 +611,24 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                   </div>
                 ))}
               </dl>
+              {!vision.zoneLabel && (vision.zones || []).filter((zone) => zone?.changed !== false).length >= 2 ? (
+                <div className="mt-3 space-y-2">
+                  <p className="text-xs text-blue-800">
+                    모아주택은 구역마다 따로 항목이 됩니다. 위의 합계는 한 사업장에 넣지 않습니다. 숫자가 그대로인 구역은 빠집니다.
+                  </p>
+                  {(vision.zones || []).filter((zone) => zone?.changed !== false).map((zone) => (
+                    <div key={zone.zoneLabel || zone.jibeon || 'zone'} className="rounded border border-blue-100 bg-white p-2">
+                      <p className="text-xs font-semibold text-gray-900">{zone.zoneLabel || '구역'}</p>
+                      <p className="text-xs text-gray-500">
+                        {[zone.dong, zone.jibeon].filter(Boolean).join(' ') || '위치 없음'}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-700">
+                        면적 {formatReading(zone.areaSqm)}㎡ · 신축 {formatReading(zone.newConstructionTotal)} · 분양 {formatReading(zone.salesTotal)} · 임대 {formatReading(zone.rentalTotal)} · 소유자 {formatReading(zone.ownerCount)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               <p className="mt-2 text-xs text-gray-500">
                 사업을 고르면 이 지번이 그 사업장으로 기억되어 다음 고시부터 자동으로 붙습니다.
               </p>
