@@ -594,7 +594,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
               </p>
               {vision.zoneLabel ? (
                 <p className="mt-1 text-xs text-blue-800">
-                  이 항목은 이 구역 숫자만 보여 줍니다. 모아타운 전체 합계가 아닙니다.
+                  이 항목은 이 구역 숫자만 보여 줍니다. 지구·관리지역 전체 합계가 아닙니다.
                 </p>
               ) : null}
               <p className="mt-1 text-xs text-gray-600">
