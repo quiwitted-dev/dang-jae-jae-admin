@@ -37,6 +37,8 @@ const FIELD_LABELS: Record<string, string> = {
 const VISION_ROWS: { key: string; label: string }[] = [
   { key: 'stageRaw', label: '판독 단계' },
   { key: 'areaSqm', label: '정비구역면적(㎡)' },
+  { key: 'landAreaSqm', label: '택지면적(㎡)' },
+  { key: 'floorAreaSqm', label: '건축연면적(㎡)' },
   { key: 'newConstructionTotal', label: '신축세대수' },
   { key: 'salesTotal', label: '분양세대수' },
   { key: 'salesUnder60', label: '60㎡ 미만 분양' },
