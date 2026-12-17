@@ -963,6 +963,22 @@ export const seoulNoticeCandidatesApi = {
     return extractNoticeCandidateDetail(response.data);
   },
 
+  /** 잘못 붙인 사업장 연결을 풀고, 다음 탐지가 그 연결을 되살리지 않게 한다 */
+  clearMatch: async (id: string, status: string): Promise<NoticeCandidate | null> => {
+    const response = await apiClient.patch<NoticeCandidateUpdateResponse>(
+      `/api/admin/seoul-notices/candidates/${id}`,
+      {
+        status,
+        clearMatch: true,
+      },
+      { timeout: 60000 }
+    );
+    if (!response.data?.success) {
+      throw new Error(response.data?.error || '사업장 연결 해제에 실패했습니다.');
+    }
+    return extractNoticeCandidateDetail(response.data);
+  },
+
   /** 시보 후보에 사업장을 기억시키고 판독 수치로 변경값을 다시 만든다 */
   matchSite: async (id: string, originalId: string): Promise<NoticeCandidate | null> => {
     const response = await apiClient.patch<NoticeCandidateUpdateResponse>(

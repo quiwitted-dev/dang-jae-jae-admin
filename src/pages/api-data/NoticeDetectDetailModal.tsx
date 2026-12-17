@@ -224,6 +224,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   const [siteResults, setSiteResults] = useState<NoticeSiteSearchItem[]>([]);
   const [siteSearching, setSiteSearching] = useState(false);
   const [matchingSite, setMatchingSite] = useState(false);
+  const [clearingMatch, setClearingMatch] = useState(false);
   const [creatingSite, setCreatingSite] = useState(false);
 
   useEffect(() => {
@@ -272,7 +273,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 
   if (!candidate) return null;
 
-  const busy = updating || savingContent || savingDraft || uploading || matchingSite || creatingSite;
+  const busy = updating || savingContent || savingDraft || uploading || matchingSite || creatingSite || clearingMatch;
   const vision = readVision(candidate);
   const canApply = updates.some((item) => item.publicRenovationDataId && item.unmatched !== true);
 
@@ -329,6 +330,29 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
       setLocalError(err?.response?.data?.error || err?.message || '사업장 매칭에 실패했습니다.');
     } finally {
       setMatchingSite(false);
+    }
+  };
+
+  const clearMatch = async () => {
+    if (candidate.status === 'APPLIED') {
+      setLocalError('이미 반영된 고시의 연결은 풀 수 없습니다.');
+      return;
+    }
+    setClearingMatch(true);
+    setLocalError(null);
+    try {
+      const updated = await seoulNoticeCandidatesApi.clearMatch(candidate.id, candidate.status);
+      if (updated) {
+        onCandidateChange(updated);
+        setUpdates(toEditableUpdates(updated));
+        setContent(getCandidateText(updated) || content);
+      }
+      setSiteQuery('');
+      setSiteResults([]);
+    } catch (err: any) {
+      setLocalError(err?.response?.data?.error || err?.message || '사업장 연결 해제에 실패했습니다.');
+    } finally {
+      setClearingMatch(false);
     }
   };
 
@@ -659,6 +683,25 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
             )}
             {!siteSearching && debouncedSiteQuery.trim().length >= 2 && siteResults.length === 0 && (
               <p className="mt-1 text-xs text-gray-500">검색 결과가 없습니다. 아래 버튼으로 새 사업장을 등록할 수 있습니다.</p>
+            )}
+            {candidate.status !== 'APPLIED' && (updates.some((item) => item.publicRenovationDataId && item.unmatched !== true) || candidate.matchedOriginalId) && (
+              <div className="mt-2">
+                <p className="text-xs text-gray-600">
+                  연결된 사업장: {updates.find((item) => item.publicRenovationDataId && item.unmatched !== true)?.renovationZoneName
+                    || updates.find((item) => item.publicRenovationDataId && item.unmatched !== true)?.projectName
+                    || candidate.matchProjectName
+                    || '선택한 사업장'}
+                  . 잘못 붙였으면 연결을 푸세요. 판독 숫자는 남고, 다음 탐지가 이 연결을 다시 붙이지 않습니다.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={clearMatch}
+                  className="mt-2 mr-2 inline-flex items-center gap-1 px-3 py-2 text-sm border border-red-200 text-red-700 rounded-md hover:bg-red-50 disabled:opacity-50"
+                >
+                  {clearingMatch ? '푸는 중...' : '연결 풀기'}
+                </button>
+              </div>
             )}
             {String(candidate.source || '').toUpperCase() === 'SIBO' && candidate.status !== 'APPLIED' && (
               <button

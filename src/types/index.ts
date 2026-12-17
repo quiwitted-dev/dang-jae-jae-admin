@@ -427,6 +427,8 @@ export interface NoticeCandidate {
   noticeDate?: string;
   publishedAt?: string;
   detectedAt?: string;
+  matchedOriginalId?: string | null;
+  matchProjectName?: string | null;
   createdAt?: string;
   updatedAt?: string;
   reviewedAt?: string;
