@@ -217,6 +217,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   const [updates, setUpdates] = useState<NoticeCandidateUpdateItem[]>([]);
   const [savingContent, setSavingContent] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
+  const [savingLabel, setSavingLabel] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [siteQuery, setSiteQuery] = useState('');
@@ -272,7 +273,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 
   if (!candidate) return null;
 
-  const busy = updating || savingContent || savingDraft || uploading || matchingSite || creatingSite;
+  const busy = updating || savingContent || savingDraft || savingLabel || uploading || matchingSite || creatingSite;
   const vision = readVision(candidate);
   const canApply = updates.some((item) => item.publicRenovationDataId && item.unmatched !== true);
 
@@ -415,6 +416,29 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     }
   };
 
+  const handleSaveLabel = async () => {
+    const linked = updates.filter((item) => item.publicRenovationDataId && item.unmatched !== true);
+    if (!linked.length) {
+      setLocalError('연결된 사업장이 없어 이름과 단계를 저장할 수 없습니다.');
+      return;
+    }
+    if (!window.confirm('사업장 이름과 반영 단계를 수정할까요?\n세대수 등 다른 숫자는 바뀌지 않습니다.')) return;
+    setSavingLabel(true);
+    setLocalError(null);
+    try {
+      const result = await seoulNoticeCandidatesApi.correctAppliedLabel(candidate.id, updates);
+      if (result.candidate) {
+        onCandidateChange(result.candidate);
+        setUpdates(toEditableUpdates(result.candidate));
+      }
+      alert(result.message || '이름과 단계를 수정했습니다.');
+    } catch (err: any) {
+      setLocalError(err?.response?.data?.error || err?.message || '이름·단계 수정에 실패했습니다.');
+    } finally {
+      setSavingLabel(false);
+    }
+  };
+
   const handleSaveDraft = async () => {
     setSavingDraft(true);
     setLocalError(null);
@@ -470,6 +494,16 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
           >
             {savingDraft ? '저장 중...' : '초안 저장'}
           </button>
+          {candidate.status === 'APPLIED' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleSaveLabel}
+              className="px-4 py-2 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+            >
+              {savingLabel ? '저장 중...' : '이름·단계 저장'}
+            </button>
+          )}
           {candidate.status !== 'APPLIED' && (
             <button
               type="button"
@@ -703,6 +737,11 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                 <div key={`${item.publicRenovationDataId || 'u'}-${index}`} className="border border-gray-200 rounded-lg p-4">
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div className="flex-1 space-y-2">
+                      {candidate.status === 'APPLIED' ? (
+                        <p className="text-xs text-blue-700">
+                          반영완료 후에도 이름과 반영 단계를 고칠 수 있습니다. 고친 뒤 아래 이름·단계 저장을 누르면 사이트에 반영되고, 세대수 등 다른 숫자는 그대로입니다.
+                        </p>
+                      ) : null}
                       <input
                         type="text"
                         value={String(item.renovationZoneName || item.projectName || '')}
