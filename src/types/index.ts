@@ -458,6 +458,8 @@ export interface NoticeCandidate {
     jibeon?: string | null;
     stageRaw?: string | null;
     areaSqm?: number | null;
+    landAreaSqm?: number | null;
+    floorAreaSqm?: number | null;
     far?: number | null;
     bcr?: number | null;
     floorsAbove?: number | null;
