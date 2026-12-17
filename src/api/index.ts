@@ -873,6 +873,34 @@ export const seoulNoticeCandidatesApi = {
     };
   },
 
+  /** 반영완료 뒤 사업장 이름과 진행단계만 고친다 */
+  correctAppliedLabel: async (
+    id: string,
+    updates: NoticeCandidateUpdateItem[]
+  ): Promise<{
+    candidate: NoticeCandidate | null;
+    applyResult: NoticeCandidateApplyResult | null;
+    message?: string;
+  }> => {
+    const response = await apiClient.patch<NoticeCandidateUpdateResponse>(
+      `/api/admin/seoul-notices/candidates/${id}`,
+      {
+        status: 'APPLIED',
+        correctLabel: true,
+        updates,
+      },
+      { timeout: 60000 }
+    );
+    if (!response.data?.success) {
+      throw new Error(response.data?.error || '이름·단계 수정에 실패했습니다.');
+    }
+    return {
+      candidate: extractNoticeCandidateDetail(response.data),
+      applyResult: extractApplyResult(response.data),
+      message: response.data.message,
+    };
+  },
+
   /** 원문 텍스트 저장 + (서버 지원 시) 재파싱 */
   saveContent: async (
     id: string,
