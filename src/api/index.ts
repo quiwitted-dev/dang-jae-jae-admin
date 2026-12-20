@@ -687,12 +687,27 @@ const extractBatchDetail = (response: SeoulUpdateBatchDetailResponse): SeoulUpda
 
 // 서울 정비사업 업데이트 히스토리 API
 export const seoulUpdatesApi = {
-  getBatches: async (): Promise<SeoulUpdateBatch[]> => {
-    const response = await apiClient.get<SeoulUpdateBatchListResponse>('/api/admin/seoul-updates/batches');
+  getBatches: async (params?: { page?: number; limit?: number }): Promise<{
+    batches: SeoulUpdateBatch[];
+    page: number;
+    limit: number;
+    total: number;
+  }> => {
+    const page = params?.page ?? 1;
+    const limit = params?.limit ?? 20;
+    const response = await apiClient.get<SeoulUpdateBatchListResponse>('/api/admin/seoul-updates/batches', {
+      params: { page, limit },
+    });
     if (!response.data?.success) {
       throw new Error(response.data?.error || '배치 목록을 불러오지 못했습니다.');
     }
-    return extractBatches(response.data);
+    const batches = extractBatches(response.data);
+    return {
+      batches,
+      page: response.data.page ?? page,
+      limit: response.data.limit ?? limit,
+      total: response.data.total ?? batches.length,
+    };
   },
 
   getBatchById: async (batchId: string): Promise<SeoulUpdateBatchDetail> => {
