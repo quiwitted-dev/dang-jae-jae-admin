@@ -20,7 +20,7 @@ const ApiDataSyncPage: React.FC = () => {
       const response = await apiDataApi.sync();
       if (response.success) {
         setSuccess(true);
-        setSyncResult('공공데이터 동기화가 완료되었습니다.');
+        setSyncResult('경기도 소규모·일반정비 데이터 동기화가 완료되었습니다.');
       } else {
         setError(response.error || '동기화에 실패했습니다.');
       }
@@ -43,7 +43,7 @@ const ApiDataSyncPage: React.FC = () => {
           <div>
             <h2 className="text-lg font-medium text-gray-900 mb-2">공공데이터 동기화</h2>
             <p className="text-sm text-gray-600 mb-4">
-              서울시, 경기도 일반정비, 경기도 가로정비 데이터를 동기화합니다.
+              경기도 소규모·일반정비 데이터를 동기화하고, 공식 현황에 없는 소규모 사업장은 숨깁니다.
               <br />
               이 작업은 시간이 걸릴 수 있으며, 서버에 부하를 줄 수 있습니다.
             </p>
@@ -79,7 +79,9 @@ const ApiDataSyncPage: React.FC = () => {
           <div className="border-t border-gray-200 pt-6">
             <h3 className="text-md font-medium text-gray-900 mb-4 mt-3">동기화 안내</h3>
             <ul className="list-disc list-inside space-y-2 text-sm text-gray-600">
-              <li>동기화는 서울시, 경기도 일반정비, 경기도 가로정비 데이터를 가져옵니다.</li>
+              <li>동기화는 경기도 소규모·일반정비 데이터를 가져옵니다.</li>
+              <li>온누리·성남·광명·수동 보정에 없는 소규모 사업장은 숨깁니다.</li>
+              <li>서울 데이터는 이 버튼으로 갱신하지 않습니다.</li>
               <li>동기화 중에는 페이지를 닫지 마세요.</li>
               <li>동기화는 서버에 부하를 줄 수 있으므로 필요한 경우에만 실행하세요.</li>
               <li>동기화가 완료되면 데이터가 자동으로 업데이트됩니다.</li>
