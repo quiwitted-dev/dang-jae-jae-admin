@@ -582,7 +582,9 @@ export const favoriteApi = {
 export const apiDataApi = {
   // 공공데이터 동기화
   sync: async (): Promise<ApiResponse<null>> => {
-    const response = await apiClient.post<ApiResponse<null>>("/api/api-data/sync");
+    const response = await apiClient.post<ApiResponse<null>>("/api/api-data/sync", undefined, {
+      timeout: 120000,
+    });
     return response.data;
   },
 
