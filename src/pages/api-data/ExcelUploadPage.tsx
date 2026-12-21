@@ -91,7 +91,10 @@ const ExcelUploadPage: React.FC = () => {
         <div className="flex items-center justify-between gap-4 pb-6 border-b border-gray-200">
           <div>
             <h2 className="text-lg font-medium text-gray-900">최신 데이터 다운로드</h2>
-            <p className="text-sm text-gray-600 mt-1">현재 DB에 저장된 서울시 정비사업 엑셀 파일을 내려받습니다.</p>
+            <p className="text-sm text-gray-600 mt-1">
+              현재 DB의 서울 + 경기도(일반·가로정비) 전 지역을 마스터 47컬럼 형식으로 내려받습니다.
+              사이트에 노출되지 않는 필드(고시내용·인허가 링크·위치도 등)와 삭제(o) 행도 포함됩니다.
+            </p>
           </div>
           <button
             onClick={handleDownload}
