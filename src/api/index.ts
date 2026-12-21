@@ -811,12 +811,14 @@ export const seoulNoticeCandidatesApi = {
     limit?: number;
     status?: NoticeCandidateStatus;
     source?: string;
+    search?: string;
   } = {}): Promise<{
     candidates: NoticeCandidate[];
     pagination: { page: number; limit: number; total: number; totalPages?: number };
   }> => {
     const page = params.page ?? 1;
     const limit = params.limit ?? 20;
+    const search = params.search?.trim();
     const response = await apiClient.get<NoticeCandidateListResponse>(
       '/api/admin/seoul-notices/candidates',
       {
@@ -825,6 +827,9 @@ export const seoulNoticeCandidatesApi = {
           limit,
           ...(params.status ? { status: params.status } : {}),
           ...(params.source ? { source: params.source } : {}),
+          ...(search
+            ? { search, keyword: search, q: search, title: search }
+            : {}),
         },
       }
     );
