@@ -14,6 +14,13 @@ import NoticeDetectDetailModal, {
 } from './NoticeDetectDetailModal';
 
 const PAGE_SIZE = 20;
+const SEARCH_FETCH_LIMIT = 100;
+const SEARCH_MAX_PAGES = 50;
+
+const matchesTitle = (candidate: NoticeCandidate, query: string) => {
+  const haystack = `${candidate.title || ''} ${candidate.projectName || ''}`.toLowerCase();
+  return haystack.includes(query.toLowerCase());
+};
 
 const statusLabelMap: Record<NoticeCandidateStatus, string> = {
   NEW: '신규',
@@ -42,7 +49,9 @@ const NoticeDetectPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<NoticeCandidateStatus | ''>('');
   const [sourceFilter, setSourceFilter] = useState('');
+  const [titleSearch, setTitleSearch] = useState('');
   const debouncedSourceFilter = useDebounce(sourceFilter, 400);
+  const debouncedTitleSearch = useDebounce(titleSearch, 400);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -54,15 +63,90 @@ const NoticeDetectPage: React.FC = () => {
   const fetchCandidates = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const searchQuery = debouncedTitleSearch.trim();
     try {
-      const result = await seoulNoticeCandidatesApi.getCandidates({
-        page,
-        limit: PAGE_SIZE,
-        status: statusFilter || undefined,
-        source: debouncedSourceFilter.trim() || undefined,
-      });
-      setCandidates(result.candidates);
-      setTotal(result.pagination.total);
+      if (!searchQuery) {
+        const result = await seoulNoticeCandidatesApi.getCandidates({
+          page,
+          limit: PAGE_SIZE,
+          status: statusFilter || undefined,
+          source: debouncedSourceFilter.trim() || undefined,
+        });
+        setCandidates(result.candidates);
+        setTotal(result.pagination.total);
+        return;
+      }
+
+      // 서버가 search를 지원하면 그 결과를 쓰고, 아니면 전체 목록을 모아 제목으로 거른다.
+      let first;
+      try {
+        first = await seoulNoticeCandidatesApi.getCandidates({
+          page: 1,
+          limit: SEARCH_FETCH_LIMIT,
+          status: statusFilter || undefined,
+          source: debouncedSourceFilter.trim() || undefined,
+          search: searchQuery,
+        });
+      } catch {
+        first = await seoulNoticeCandidatesApi.getCandidates({
+          page: 1,
+          limit: SEARCH_FETCH_LIMIT,
+          status: statusFilter || undefined,
+          source: debouncedSourceFilter.trim() || undefined,
+        });
+      }
+
+      const collected = [...first.candidates];
+      const reportedTotal = first.pagination.total;
+      const serverFiltered =
+        first.candidates.length === 0 ||
+        first.candidates.every((candidate) => matchesTitle(candidate, searchQuery));
+
+      if (serverFiltered && reportedTotal <= SEARCH_FETCH_LIMIT) {
+        const filtered = first.candidates.filter((candidate) => matchesTitle(candidate, searchQuery));
+        const start = (page - 1) * PAGE_SIZE;
+        setCandidates(filtered.slice(start, start + PAGE_SIZE));
+        setTotal(filtered.length);
+        return;
+      }
+
+      if (!serverFiltered) {
+        const totalPages = Math.min(
+          Math.ceil((reportedTotal || SEARCH_FETCH_LIMIT) / SEARCH_FETCH_LIMIT),
+          SEARCH_MAX_PAGES
+        );
+        for (let nextPage = 2; nextPage <= totalPages; nextPage += 1) {
+          const next = await seoulNoticeCandidatesApi.getCandidates({
+            page: nextPage,
+            limit: SEARCH_FETCH_LIMIT,
+            status: statusFilter || undefined,
+            source: debouncedSourceFilter.trim() || undefined,
+          });
+          collected.push(...next.candidates);
+          if (next.candidates.length < SEARCH_FETCH_LIMIT) break;
+        }
+      } else {
+        const totalPages = Math.min(
+          Math.ceil(reportedTotal / SEARCH_FETCH_LIMIT),
+          SEARCH_MAX_PAGES
+        );
+        for (let nextPage = 2; nextPage <= totalPages; nextPage += 1) {
+          const next = await seoulNoticeCandidatesApi.getCandidates({
+            page: nextPage,
+            limit: SEARCH_FETCH_LIMIT,
+            status: statusFilter || undefined,
+            source: debouncedSourceFilter.trim() || undefined,
+            search: searchQuery,
+          });
+          collected.push(...next.candidates);
+          if (next.candidates.length < SEARCH_FETCH_LIMIT) break;
+        }
+      }
+
+      const filtered = collected.filter((candidate) => matchesTitle(candidate, searchQuery));
+      const start = (page - 1) * PAGE_SIZE;
+      setCandidates(filtered.slice(start, start + PAGE_SIZE));
+      setTotal(filtered.length);
     } catch (err: any) {
       const status = err?.response?.status;
       if (status === 404) {
@@ -75,7 +159,7 @@ const NoticeDetectPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, statusFilter, debouncedSourceFilter]);
+  }, [page, statusFilter, debouncedSourceFilter, debouncedTitleSearch]);
 
   useEffect(() => {
     fetchCandidates();
@@ -210,6 +294,16 @@ const NoticeDetectPage: React.FC = () => {
           <option value="SKIPPED">제외</option>
         </select>
         <input
+          type="search"
+          value={titleSearch}
+          onChange={(e) => {
+            setPage(1);
+            setTitleSearch(e.target.value);
+          }}
+          placeholder="제목 검색 (예: 여의도)"
+          className="px-4 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 min-w-[220px]"
+        />
+        <input
           type="text"
           value={sourceFilter}
           onChange={(e) => {
@@ -217,7 +311,7 @@ const NoticeDetectPage: React.FC = () => {
             setSourceFilter(e.target.value);
           }}
           placeholder="출처 필터 (예: IR_PRESS)"
-          className="px-4 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 min-w-[200px]"
+          className="px-4 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 min-w-[180px]"
         />
       </div>
 
@@ -321,7 +415,11 @@ const NoticeDetectPage: React.FC = () => {
           ]}
           data={candidates}
           loading={loading}
-          emptyMessage="탐지된 후보가 없습니다."
+          emptyMessage={
+            debouncedTitleSearch.trim()
+              ? `"${debouncedTitleSearch.trim()}"가 포함된 제목이 없습니다.`
+              : '탐지된 후보가 없습니다.'
+          }
           onRowClick={(row) => openDetail(row)}
           pagination={{
             currentPage: page,
