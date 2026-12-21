@@ -36,6 +36,8 @@ const formatDateTime = (value?: string) => {
   return date.toLocaleString('ko-KR');
 };
 
+const PAGE_SIZE = 20;
+
 const getBatchDate = (batch: SeoulUpdateBatch) =>
   batch.completedAt || batch.startedAt || batch.createdAt;
 
@@ -43,6 +45,8 @@ const SeoulUpdateHistoryPage: React.FC = () => {
   const [batches, setBatches] = useState<SeoulUpdateBatch[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
   const [batchDetail, setBatchDetail] = useState<SeoulUpdateBatchDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -52,13 +56,19 @@ const SeoulUpdateHistoryPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await seoulUpdatesApi.getBatches();
-      const sorted = [...data].sort((a, b) => {
+      const data = await seoulUpdatesApi.getBatches({ page, limit: PAGE_SIZE });
+      const sorted = [...data.batches].sort((a, b) => {
         const aTime = new Date(getBatchDate(a) || 0).getTime();
         const bTime = new Date(getBatchDate(b) || 0).getTime();
         return bTime - aTime;
       });
+      const totalPages = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
+      if (page > totalPages) {
+        setPage(totalPages);
+        return;
+      }
       setBatches(sorted);
+      setTotal(data.total);
     } catch (err: any) {
       const status = err?.response?.status;
       if (status === 404) {
@@ -66,10 +76,12 @@ const SeoulUpdateHistoryPage: React.FC = () => {
       } else {
         setError(err?.response?.data?.error || err?.message || '배치 목록을 불러오지 못했습니다.');
       }
+      setBatches([]);
+      setTotal(0);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page]);
 
   useEffect(() => {
     fetchBatches();
@@ -173,6 +185,12 @@ const SeoulUpdateHistoryPage: React.FC = () => {
           loading={loading}
           emptyMessage="업데이트 이력이 없습니다."
           onRowClick={(row) => openBatchDetail(row.id)}
+          pagination={{
+            currentPage: page,
+            pageSize: PAGE_SIZE,
+            totalItems: total,
+            onPageChange: setPage,
+          }}
         />
       </div>
 

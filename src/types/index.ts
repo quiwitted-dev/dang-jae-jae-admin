@@ -362,6 +362,9 @@ export interface SeoulUpdateBatchListResponse {
   success: boolean;
   batches?: SeoulUpdateBatch[];
   data?: SeoulUpdateBatch[] | { batches: SeoulUpdateBatch[] };
+  page?: number;
+  limit?: number;
+  total?: number;
   error?: string;
 }
 
