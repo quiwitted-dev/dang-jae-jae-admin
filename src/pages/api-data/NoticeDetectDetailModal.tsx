@@ -168,8 +168,22 @@ export const collectUpdateItems = (candidate: NoticeCandidate): NoticeCandidateU
   return collected;
 };
 
+const inferStageFromText = (text: string) => {
+  if (/사업시행\s*(계획)?인가/.test(text)) return '사업시행인가';
+  if (/관리처분/.test(text)) return '관리처분인가';
+  if (/조합설립/.test(text)) return '조합설립인가';
+  if (/통합심의/.test(text)) return '통합심의통과';
+  return '';
+};
+
+const defaultStageForCandidate = (candidate: NoticeCandidate) => {
+  const inferred = inferStageFromText(`${candidate.title || ''} ${getCandidateText(candidate)}`);
+  if (inferred) return inferred;
+  return String(candidate.source || '').toUpperCase() === 'SIBO' ? '' : '통합심의통과';
+};
+
 const toEditableUpdates = (candidate: NoticeCandidate): NoticeCandidateUpdateItem[] => {
-  const defaultStage = String(candidate.source || '').toUpperCase() === 'SIBO' ? '' : '통합심의통과';
+  const defaultStage = defaultStageForCandidate(candidate);
   return collectUpdateItems(candidate).map((item) => ({
     ...item,
     fromStage:
@@ -186,6 +200,50 @@ const toEditableUpdates = (candidate: NoticeCandidate): NoticeCandidateUpdateIte
       '',
     fields: normalizeFields(item.fields),
   }));
+};
+
+const applySiteLocally = (
+  candidate: NoticeCandidate,
+  site: NoticeSiteSearchItem,
+  currentUpdates: NoticeCandidateUpdateItem[]
+): NoticeCandidateUpdateItem[] => {
+  const defaultStage = defaultStageForCandidate(candidate);
+  const matched: NoticeCandidateUpdateItem = {
+    publicRenovationDataId: site.id,
+    renovationZoneName: site.renovationZoneName || site.projectName || site.address || '선택한 사업',
+    projectName: site.projectName,
+    district: site.district,
+    originalId: site.originalId,
+    businessNumber: site.businessNumber || site.originalId,
+    fromStage: site.currentStage || '',
+    toStage: defaultStage,
+    unmatched: false,
+  };
+
+  const emptyIndex = currentUpdates.findIndex(
+    (item) =>
+      !item.publicRenovationDataId ||
+      item.unmatched === true ||
+      !String(item.renovationZoneName || item.projectName || '').trim()
+  );
+
+  if (emptyIndex >= 0) {
+    return currentUpdates.map((item, index) =>
+      index === emptyIndex
+        ? {
+            ...item,
+            ...matched,
+            toStage: item.toStage || matched.toStage,
+            fields: item.fields,
+          }
+        : item
+    );
+  }
+
+  if (currentUpdates.some((item) => item.publicRenovationDataId === site.id)) {
+    return currentUpdates;
+  }
+  return [...currentUpdates, matched];
 };
 
 interface NoticeDetectDetailModalProps {
@@ -230,7 +288,13 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   useEffect(() => {
     if (!candidate) return;
     setContent(getCandidateText(candidate));
-    setUpdates(toEditableUpdates(candidate));
+    setUpdates((prev) => {
+      const next = toEditableUpdates(candidate);
+      const nextMatched = next.some((item) => item.publicRenovationDataId && item.unmatched !== true);
+      const prevMatched = prev.some((item) => item.publicRenovationDataId && item.unmatched !== true);
+      if (!nextMatched && prevMatched) return prev;
+      return next;
+    });
     setLocalError(null);
   }, [candidate?.id, candidate?.updatedAt, candidate?.status]);
 
@@ -310,24 +374,39 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
       setLocalError('이미 반영된 고시입니다. 판독 수치는 위에서 확인할 수 있습니다.');
       return;
     }
-    const originalId = site.originalId || site.businessNumber;
+    const originalId = site.originalId || site.businessNumber || site.id;
     if (!originalId) {
       setLocalError('선택한 사업에 고유번호가 없습니다.');
       return;
     }
+
+    // 서버 매칭이 늦거나 실패해도, 고른 사업이 바로 아래 칸에 들어가게 한다.
+    setUpdates((prev) => applySiteLocally(candidate, site, prev));
     setMatchingSite(true);
     setLocalError(null);
     try {
-      const updated = await seoulNoticeCandidatesApi.matchSite(candidate.id, originalId);
+      const updated = await seoulNoticeCandidatesApi.matchSite(candidate.id, originalId, site.id);
       if (updated) {
         onCandidateChange(updated);
-        setUpdates(toEditableUpdates(updated));
+        setUpdates((prev) => {
+          const nextUpdates = toEditableUpdates(updated);
+          const matched = nextUpdates.some(
+            (item) => item.publicRenovationDataId && item.unmatched !== true
+          );
+          return matched ? nextUpdates : applySiteLocally(candidate, site, prev);
+        });
         setContent(getCandidateText(updated) || content);
       }
       setSiteQuery('');
       setSiteResults([]);
     } catch (err: any) {
-      setLocalError(err?.response?.data?.error || err?.message || '사업장 매칭에 실패했습니다.');
+      setLocalError(
+        err?.response?.data?.error ||
+          err?.message ||
+          '서버 매칭은 실패했지만, 선택한 사업은 화면에 넣어 두었습니다. 값을 확인한 뒤 반영하기를 눌러 주세요.'
+      );
+      setSiteQuery('');
+      setSiteResults([]);
     } finally {
       setMatchingSite(false);
     }
@@ -721,6 +800,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                     <div className="text-xs text-gray-500">
                       {[site.district, site.currentStage, site.address].filter(Boolean).join(' · ')}
                     </div>
+                    <div className="text-xs text-blue-600 mt-0.5">눌러서 이 사업에 적용</div>
                   </button>
                 ))}
               </div>
@@ -862,7 +942,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                 {
                   renovationZoneName: '',
                   fromStage: '',
-                  toStage: String(candidate.source || '').toUpperCase() === 'SIBO' ? '' : '통합심의통과',
+                  toStage: defaultStageForCandidate(candidate),
                   fields: EDITABLE_FIELD_KEYS.reduce<Record<string, NoticeFieldDiff>>((acc, key) => {
                     acc[key] = { before: null, after: null };
                     return acc;

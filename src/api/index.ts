@@ -728,8 +728,14 @@ export const seoulUpdatesApi = {
 const isNoticeCandidate = (value: unknown): value is NoticeCandidate => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
-  return typeof record.id === 'string' && typeof record.status === 'string';
+  const hasId = typeof record.id === 'string' || typeof record.id === 'number';
+  return hasId && typeof record.status === 'string';
 };
+
+const normalizeNoticeCandidate = (value: NoticeCandidate): NoticeCandidate => ({
+  ...value,
+  id: String(value.id),
+});
 
 const extractNoticeCandidates = (response: NoticeCandidateListResponse): NoticeCandidate[] => {
   if (Array.isArray(response.candidates)) return response.candidates;
@@ -746,8 +752,10 @@ const extractNoticeCandidates = (response: NoticeCandidateListResponse): NoticeC
 const extractNoticeCandidateDetail = (
   response: NoticeCandidateDetailResponse | NoticeCandidateUpdateResponse
 ): NoticeCandidate | null => {
-  if (response.candidate) return response.candidate;
-  if (isNoticeCandidate(response.data)) return response.data;
+  if (response.candidate && isNoticeCandidate(response.candidate)) {
+    return normalizeNoticeCandidate(response.candidate);
+  }
+  if (isNoticeCandidate(response.data)) return normalizeNoticeCandidate(response.data);
   if (
     response.data &&
     typeof response.data === 'object' &&
@@ -755,7 +763,7 @@ const extractNoticeCandidateDetail = (
     'candidate' in response.data &&
     isNoticeCandidate(response.data.candidate)
   ) {
-    return response.data.candidate;
+    return normalizeNoticeCandidate(response.data.candidate);
   }
   return null;
 };
@@ -1014,19 +1022,27 @@ export const seoulNoticeCandidatesApi = {
   },
 
   /** 시보 후보에 사업장을 기억시키고 판독 수치로 변경값을 다시 만든다 */
-  matchSite: async (id: string, originalId: string): Promise<NoticeCandidate | null> => {
+  matchSite: async (
+    id: string,
+    originalId: string,
+    siteId?: string
+  ): Promise<NoticeCandidate | null> => {
     const response = await apiClient.patch<NoticeCandidateUpdateResponse>(
       `/api/admin/seoul-notices/candidates/${id}`,
       {
         status: 'REVIEWING',
         matchedOriginalId: originalId,
+        originalId,
+        ...(siteId ? { publicRenovationDataId: siteId, siteId } : {}),
       },
       { timeout: 60000 }
     );
     if (!response.data?.success) {
       throw new Error(response.data?.error || '사업장 매칭에 실패했습니다.');
     }
-    return extractNoticeCandidateDetail(response.data);
+    const updated = extractNoticeCandidateDetail(response.data);
+    if (updated) return updated;
+    return seoulNoticeCandidatesApi.getCandidateById(id);
   },
 
   /** 사업장 검색 (반영 대상 선택) */
@@ -1034,46 +1050,81 @@ export const seoulNoticeCandidatesApi = {
     const q = query.trim();
     if (!q) return [];
 
+    const asArray = (value: unknown): NoticeSiteSearchItem[] =>
+      Array.isArray(value) ? (value as NoticeSiteSearchItem[]) : [];
+
     const extractSites = (payload: NoticeSiteSearchResponse | any): NoticeSiteSearchItem[] => {
       if (!payload) return [];
       if (Array.isArray(payload)) return payload as NoticeSiteSearchItem[];
-      if (Array.isArray(payload.sites)) return payload.sites;
-      if (Array.isArray(payload.items)) return payload.items;
-      if (Array.isArray(payload.data)) return payload.data;
-      if (payload.data && Array.isArray(payload.data.sites)) return payload.data.sites;
-      if (payload.data && Array.isArray(payload.data.items)) return payload.data.items;
-      if (payload.data && Array.isArray(payload.data.results)) return payload.data.results;
-      return [];
+      const nested = payload.data;
+      return (
+        asArray(payload.sites).length ? asArray(payload.sites) :
+        asArray(payload.items).length ? asArray(payload.items) :
+        asArray(payload.results).length ? asArray(payload.results) :
+        asArray(payload.submissions).length ? asArray(payload.submissions) :
+        asArray(payload.renovations).length ? asArray(payload.renovations) :
+        asArray(nested).length ? asArray(nested) :
+        nested && typeof nested === 'object'
+          ? (
+              asArray(nested.sites).length ? asArray(nested.sites) :
+              asArray(nested.items).length ? asArray(nested.items) :
+              asArray(nested.results).length ? asArray(nested.results) :
+              asArray(nested.submissions).length ? asArray(nested.submissions) :
+              []
+            )
+          : []
+      );
+    };
+
+    const normalizeSite = (site: NoticeSiteSearchItem): NoticeSiteSearchItem => {
+      const record = site as NoticeSiteSearchItem & Record<string, unknown>;
+      const pick = (...keys: string[]) => {
+        for (const key of keys) {
+          const value = record[key];
+          if (typeof value === 'string' && value.trim()) return value.trim();
+          if (typeof value === 'number') return String(value);
+        }
+        return '';
+      };
+      return {
+        ...site,
+        id: pick('id', 'publicRenovationDataId', 'siteId') || String(site.id),
+        originalId: pick('originalId', 'original_id', 'businessNumber', 'bizNo') || undefined,
+        businessNumber: pick('businessNumber', 'originalId', 'original_id') || undefined,
+        renovationZoneName: pick('renovationZoneName', 'projectName', 'name', 'imprvZoneNm', 'title') || undefined,
+        projectName: pick('projectName', 'renovationZoneName', 'name', 'imprvZoneNm') || undefined,
+        district: pick('district', 'sigunNm', 'gu') || undefined,
+        address: pick('address', 'representativeLotNumber', 'location') || undefined,
+        currentStage: pick('currentStage', 'stage') || undefined,
+      };
     };
 
     const endpoints = [
-      { url: '/api/admin/seoul-sites', params: { q, limit: 20 } },
+      { url: '/api/admin/seoul-sites', params: { q, search: q, keyword: q, limit: 20 } },
       { url: '/api/admin/public-renovation', params: { q, search: q, keyword: q, limit: 20 } },
     ];
 
+    const collected: NoticeSiteSearchItem[] = [];
+    const seen = new Set<string>();
     let lastError: any = null;
+
     for (const endpoint of endpoints) {
       try {
         const response = await apiClient.get<NoticeSiteSearchResponse>(endpoint.url, {
           params: endpoint.params,
         });
-        const sites = extractSites(response.data);
-        if (sites.length > 0 || response.data?.success !== false) {
-          return sites.map((site) => ({
-            ...site,
-            id: String(site.id),
-          }));
-        }
+        extractSites(response.data).map(normalizeSite).forEach((site) => {
+          const key = site.originalId || site.id;
+          if (!key || seen.has(key)) return;
+          seen.add(key);
+          collected.push(site);
+        });
       } catch (err: any) {
         lastError = err;
-        if (err?.response?.status && err.response.status !== 404) {
-          // 인증/서버 오류면 다음 후보도 시도하되, 전부 실패 시 throw
-          continue;
-        }
       }
     }
 
-    if (lastError?.response?.status === 401) throw lastError;
-    return [];
+    if (collected.length === 0 && lastError?.response?.status === 401) throw lastError;
+    return collected;
   },
 };
