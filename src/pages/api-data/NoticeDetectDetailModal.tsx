@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowPathIcon, ArrowTopRightOnSquareIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
-import { seoulNoticeCandidatesApi } from '../../api';
+import { apiDataApi, seoulNoticeCandidatesApi } from '../../api';
 import Modal from '../../components/Modal';
 import useDebounce from '../../lib/useDebounce';
 import type {
@@ -165,7 +165,49 @@ export const collectUpdateItems = (candidate: NoticeCandidate): NoticeCandidateU
   };
 
   UPDATE_COLLECTION_KEYS.forEach((key) => pushValue(candidate[key]));
-  return collected;
+  return dedupeUpdateItems(collected);
+};
+
+const updateItemKey = (item: NoticeCandidateUpdateItem) =>
+  String(
+    item.publicRenovationDataId ||
+      item.originalId ||
+      item.businessNumber ||
+      `${item.renovationZoneName || item.projectName || ''}|${item.district || ''}`
+  );
+
+const mergeUpdateItems = (
+  current: NoticeCandidateUpdateItem,
+  incoming: NoticeCandidateUpdateItem
+): NoticeCandidateUpdateItem => ({
+  ...current,
+  ...incoming,
+  publicRenovationDataId: incoming.publicRenovationDataId || current.publicRenovationDataId,
+  originalId: incoming.originalId || current.originalId,
+  businessNumber: incoming.businessNumber || current.businessNumber,
+  renovationZoneName:
+    incoming.renovationZoneName || current.renovationZoneName || incoming.projectName || current.projectName,
+  fromStage: incoming.fromStage || current.fromStage,
+  toStage: incoming.toStage || current.toStage,
+  unmatched: incoming.publicRenovationDataId ? false : current.unmatched && incoming.unmatched,
+  fields: {
+    ...normalizeFields(current.fields),
+    ...normalizeFields(incoming.fields),
+  },
+});
+
+const dedupeUpdateItems = (items: NoticeCandidateUpdateItem[]): NoticeCandidateUpdateItem[] => {
+  const merged = new Map<string, NoticeCandidateUpdateItem>();
+  items.forEach((item) => {
+    const key = updateItemKey(item);
+    if (!key || key === '|') {
+      merged.set(`anon-${merged.size}`, item);
+      return;
+    }
+    const existing = merged.get(key);
+    merged.set(key, existing ? mergeUpdateItems(existing, item) : item);
+  });
+  return Array.from(merged.values());
 };
 
 const inferStageFromText = (text: string) => {
@@ -184,7 +226,7 @@ const defaultStageForCandidate = (candidate: NoticeCandidate) => {
 
 const toEditableUpdates = (candidate: NoticeCandidate): NoticeCandidateUpdateItem[] => {
   const defaultStage = defaultStageForCandidate(candidate);
-  return collectUpdateItems(candidate).map((item) => ({
+  return dedupeUpdateItems(collectUpdateItems(candidate)).map((item) => ({
     ...item,
     fromStage:
       pickString(item, ['fromStage', 'previousStage', 'oldStage', 'currentStage']) ||
@@ -284,18 +326,68 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   const [siteSearching, setSiteSearching] = useState(false);
   const [matchingSite, setMatchingSite] = useState(false);
   const [creatingSite, setCreatingSite] = useState(false);
+  const [hydrating, setHydrating] = useState(false);
 
   useEffect(() => {
     if (!candidate) return;
+    let cancelled = false;
     setContent(getCandidateText(candidate));
+    const next = toEditableUpdates(candidate);
     setUpdates((prev) => {
-      const next = toEditableUpdates(candidate);
       const nextMatched = next.some((item) => item.publicRenovationDataId && item.unmatched !== true);
       const prevMatched = prev.some((item) => item.publicRenovationDataId && item.unmatched !== true);
       if (!nextMatched && prevMatched) return prev;
       return next;
     });
     setLocalError(null);
+
+    const hydrate = async () => {
+      const targets = next.filter((item) => item.publicRenovationDataId);
+      if (targets.length === 0) return;
+      setHydrating(true);
+      try {
+        const hydrated = await Promise.all(
+          next.map(async (item) => {
+            if (!item.publicRenovationDataId) return item;
+            const site = await apiDataApi.getSiteDetail(String(item.publicRenovationDataId));
+            if (!site) return item;
+            const fields = normalizeFields(item.fields);
+            EDITABLE_FIELD_KEYS.forEach((key) => {
+              const currentValue = site[key];
+              const existing = fields[key] || { before: null, after: null };
+              if (
+                (existing.before == null || existing.before === '') &&
+                currentValue != null &&
+                currentValue !== ''
+              ) {
+                fields[key] = {
+                  ...existing,
+                  before: currentValue as string | number,
+                };
+              }
+            });
+            return {
+              ...item,
+              renovationZoneName:
+                item.renovationZoneName ||
+                String(site.renovationZoneName || site.projectName || ''),
+              projectName: item.projectName || String(site.projectName || ''),
+              district: item.district || String(site.district || ''),
+              fromStage: item.fromStage || String(site.currentStage || ''),
+              fields,
+            };
+          })
+        );
+        if (!cancelled) setUpdates(dedupeUpdateItems(hydrated));
+      } finally {
+        if (!cancelled) setHydrating(false);
+      }
+    };
+
+    hydrate();
+    return () => {
+      cancelled = true;
+    };
   }, [candidate?.id, candidate?.updatedAt, candidate?.status]);
 
   useEffect(() => {
@@ -337,7 +429,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 
   if (!candidate) return null;
 
-  const busy = updating || savingContent || savingDraft || savingLabel || uploading || matchingSite || creatingSite;
+  const busy = updating || savingContent || savingDraft || savingLabel || uploading || matchingSite || creatingSite || hydrating;
   const vision = readVision(candidate);
   const canApply = updates.some((item) => item.publicRenovationDataId && item.unmatched !== true);
 
@@ -505,10 +597,15 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     setSavingLabel(true);
     setLocalError(null);
     try {
-      const result = await seoulNoticeCandidatesApi.correctAppliedLabel(candidate.id, updates);
+      const uniqueUpdates = dedupeUpdateItems(updates);
+      const result = await seoulNoticeCandidatesApi.correctAppliedLabel(candidate.id, uniqueUpdates);
       if (result.candidate) {
         onCandidateChange(result.candidate);
         setUpdates(toEditableUpdates(result.candidate));
+      }
+      if (result.applyResult?.appliedCount === 0) {
+        setLocalError('단계는 저장됐지만 사이트 사업장에는 반영되지 않았습니다. 잠시 후 다시 시도해 주세요.');
+        return;
       }
       alert(result.message || '이름과 단계를 수정했습니다.');
     } catch (err: any) {
@@ -524,7 +621,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     try {
       const updated = await seoulNoticeCandidatesApi.saveUpdatesDraft(
         candidate.id,
-        updates,
+        dedupeUpdateItems(updates),
         content
       );
       if (updated) onCandidateChange(updated);
@@ -590,7 +687,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
               onClick={() =>
                 onStatusChange(candidate.id, 'APPLIED', {
                   content,
-                  updates,
+                  updates: dedupeUpdateItems(updates),
                 })
               }
               className="px-4 py-2 text-sm bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50"
@@ -694,6 +791,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
           <div className="flex items-center justify-between gap-2 mb-2">
             <h4 className="text-sm font-semibold text-gray-900">
               2) 반영할 사업·변경값 ({updates.length})
+              {hydrating ? ' · 기존 사업지 상세를 불러오는 중' : ''}
             </h4>
           </div>
 
