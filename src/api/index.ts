@@ -22,6 +22,8 @@ import type {
   SeoulUpdateBatchDetailResponse,
   SeoulUpdateBatch,
   SeoulUpdateBatchDetail,
+  SeoulUpdateChange,
+  SeoulUpdateEntry,
   NoticeCandidate,
   NoticeCandidateApplyResult,
   NoticeCandidateDetailResponse,
@@ -699,9 +701,62 @@ const extractBatches = (response: SeoulUpdateBatchListResponse): SeoulUpdateBatc
   return [];
 };
 
+const toAdminAction = (changeType?: string) => {
+  if (changeType === 'CREATED' || changeType === 'INSERT') return 'INSERT';
+  if (changeType === 'DELETED' || changeType === 'DELETE') return 'DELETE';
+  return 'UPDATE';
+};
+
+const formatEntryChanges = (entry: SeoulUpdateEntry): string | undefined => {
+  if (!Array.isArray(entry.changes) || entry.changes.length === 0) return undefined;
+  return entry.changes
+    .map((change) => {
+      const label = change.label || change.field || '필드';
+      const before = change.before ?? '(비움)';
+      const after = change.after ?? '(비움)';
+      return `${label} ${before} → ${after}`;
+    })
+    .join('; ');
+};
+
+const changesFromEntries = (entries?: SeoulUpdateEntry[]): SeoulUpdateChange[] => {
+  if (!Array.isArray(entries)) return [];
+  return entries.map((entry) => ({
+    action: toAdminAction(entry.changeType),
+    businessNumber: entry.originalId || undefined,
+    projectName: entry.projectName || entry.renovationZoneName || undefined,
+    message: formatEntryChanges(entry),
+  }));
+};
+
+const normalizeBatch = <T extends SeoulUpdateBatch>(batch: T): T => {
+  const stats = batch.stats || {};
+  return {
+    ...batch,
+    fileName: batch.fileName || batch.label || batch.sourceLabel || batch.triggeredBy,
+    processedCount: batch.processedCount ?? stats.matched ?? stats.changedZones ?? 0,
+    updatedCount: batch.updatedCount ?? stats.updated ?? 0,
+    insertedCount: batch.insertedCount ?? stats.inserted ?? stats.created ?? 0,
+    deletedCount: batch.deletedCount ?? stats.deleted ?? 0,
+    ignoredCount: batch.ignoredCount ?? stats.ignored ?? stats.unmatched ?? 0,
+    skippedCount: batch.skippedCount ?? stats.skipped ?? 0,
+  };
+};
+
+const normalizeBatchDetail = (batch: SeoulUpdateBatchDetail): SeoulUpdateBatchDetail => {
+  const normalized = normalizeBatch(batch);
+  const changes = Array.isArray(normalized.changes) && normalized.changes.length > 0
+    ? normalized.changes
+    : changesFromEntries(normalized.entries);
+  return {
+    ...normalized,
+    changes,
+  };
+};
+
 const extractBatchDetail = (response: SeoulUpdateBatchDetailResponse): SeoulUpdateBatchDetail | null => {
-  if (response.batch) return response.batch;
-  if (response.data) return response.data;
+  if (response.batch) return normalizeBatchDetail(response.batch);
+  if (response.data) return normalizeBatchDetail(response.data);
   return null;
 };
 
@@ -721,7 +776,7 @@ export const seoulUpdatesApi = {
     if (!response.data?.success) {
       throw new Error(response.data?.error || '배치 목록을 불러오지 못했습니다.');
     }
-    const batches = extractBatches(response.data);
+    const batches = extractBatches(response.data).map((batch) => normalizeBatch(batch));
     return {
       batches,
       page: response.data.page ?? page,
