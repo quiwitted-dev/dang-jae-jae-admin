@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowPathIcon, ArrowTopRightOnSquareIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { apiDataApi, seoulNoticeCandidatesApi } from '../../api';
 import Modal from '../../components/Modal';
@@ -288,6 +288,38 @@ const applySiteLocally = (
   return [...currentUpdates, matched];
 };
 
+const isLinked = (item: NoticeCandidateUpdateItem) =>
+  !!item.publicRenovationDataId && item.unmatched !== true;
+
+const fillFromSiteDetail = async (
+  item: NoticeCandidateUpdateItem
+): Promise<NoticeCandidateUpdateItem> => {
+  if (!item.publicRenovationDataId) return item;
+  const site = await apiDataApi.getSiteDetail(String(item.publicRenovationDataId));
+  if (!site) return item;
+  const fields = normalizeFields(item.fields);
+  EDITABLE_FIELD_KEYS.forEach((key) => {
+    const currentValue = site[key];
+    const existing = fields[key] || { before: null, after: null };
+    if (
+      (existing.before == null || existing.before === '') &&
+      currentValue != null &&
+      currentValue !== ''
+    ) {
+      fields[key] = { ...existing, before: currentValue as string | number };
+    }
+  });
+  return {
+    ...item,
+    renovationZoneName:
+      item.renovationZoneName || String(site.renovationZoneName || site.projectName || ''),
+    projectName: item.projectName || String(site.projectName || ''),
+    district: item.district || String(site.district || ''),
+    fromStage: item.fromStage || String(site.currentStage || ''),
+    fields,
+  };
+};
+
 interface NoticeDetectDetailModalProps {
   candidate: NoticeCandidate | null;
   loading?: boolean;
@@ -328,56 +360,40 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   const [creatingSite, setCreatingSite] = useState(false);
   const [hydrating, setHydrating] = useState(false);
 
+  const loadedCandidateId = useRef<string | null>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    if (!candidate) return;
+    if (localError || detailError) {
+      errorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [localError, detailError]);
+
+  useEffect(() => {
+    if (!candidate) {
+      loadedCandidateId.current = null;
+      return;
+    }
     let cancelled = false;
-    setContent(getCandidateText(candidate));
+    const sameCandidate = loadedCandidateId.current === candidate.id;
+    loadedCandidateId.current = candidate.id;
     const next = toEditableUpdates(candidate);
-    setUpdates((prev) => {
-      const nextMatched = next.some((item) => item.publicRenovationDataId && item.unmatched !== true);
-      const prevMatched = prev.some((item) => item.publicRenovationDataId && item.unmatched !== true);
-      if (!nextMatched && prevMatched) return prev;
-      return next;
-    });
+
+    setContent(getCandidateText(candidate));
+    // 화면에서 고른 사업지는 같은 고시 안에서만 유지한다. 다른 고시로 넘어가면 엉뚱한 사업지에 반영될 수 있다.
+    setUpdates((prev) => (sameCandidate && !next.some(isLinked) && prev.some(isLinked) ? prev : next));
     setLocalError(null);
+    setHydrating(false);
+    if (!sameCandidate) {
+      setSiteQuery('');
+      setSiteResults([]);
+    }
 
     const hydrate = async () => {
-      const targets = next.filter((item) => item.publicRenovationDataId);
-      if (targets.length === 0) return;
+      if (!next.some((item) => item.publicRenovationDataId)) return;
       setHydrating(true);
       try {
-        const hydrated = await Promise.all(
-          next.map(async (item) => {
-            if (!item.publicRenovationDataId) return item;
-            const site = await apiDataApi.getSiteDetail(String(item.publicRenovationDataId));
-            if (!site) return item;
-            const fields = normalizeFields(item.fields);
-            EDITABLE_FIELD_KEYS.forEach((key) => {
-              const currentValue = site[key];
-              const existing = fields[key] || { before: null, after: null };
-              if (
-                (existing.before == null || existing.before === '') &&
-                currentValue != null &&
-                currentValue !== ''
-              ) {
-                fields[key] = {
-                  ...existing,
-                  before: currentValue as string | number,
-                };
-              }
-            });
-            return {
-              ...item,
-              renovationZoneName:
-                item.renovationZoneName ||
-                String(site.renovationZoneName || site.projectName || ''),
-              projectName: item.projectName || String(site.projectName || ''),
-              district: item.district || String(site.district || ''),
-              fromStage: item.fromStage || String(site.currentStage || ''),
-              fields,
-            };
-          })
-        );
+        const hydrated = await Promise.all(next.map(fillFromSiteDetail));
         if (!cancelled) setUpdates(dedupeUpdateItems(hydrated));
       } finally {
         if (!cancelled) setHydrating(false);
@@ -431,7 +447,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 
   const busy = updating || savingContent || savingDraft || savingLabel || uploading || matchingSite || creatingSite || hydrating;
   const vision = readVision(candidate);
-  const canApply = updates.some((item) => item.publicRenovationDataId && item.unmatched !== true);
+  const canApply = updates.some(isLinked);
 
   const updateItemField = (index: number, patch: Partial<NoticeCandidateUpdateItem>) => {
     setUpdates((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -461,9 +477,30 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     setUpdates((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const showChosenSite = async (site: NoticeSiteSearchItem) => {
+    const candidateId = candidate.id;
+    const chosen = applySiteLocally(candidate, site, updates);
+    setUpdates(chosen);
+    const filled = await Promise.all(chosen.map(fillFromSiteDetail));
+    if (loadedCandidateId.current === candidateId) setUpdates(filled);
+  };
+
   const chooseSite = async (site: NoticeSiteSearchItem) => {
     if (candidate.status === 'APPLIED') {
-      setLocalError('이미 반영된 고시입니다. 판독 수치는 위에서 확인할 수 있습니다.');
+      if (updates.some(isLinked)) {
+        setLocalError('이미 사업장이 연결된 반영완료 고시입니다. 이름과 단계만 고칠 수 있습니다.');
+        return;
+      }
+      // 사업장 연결 없이 반영완료가 된 고시는 화면에서 연결하고, 저장은 이름·단계 저장으로 한다.
+      setMatchingSite(true);
+      setLocalError(null);
+      try {
+        await showChosenSite(site);
+        setSiteQuery('');
+        setSiteResults([]);
+      } finally {
+        setMatchingSite(false);
+      }
       return;
     }
     const originalId = site.originalId || site.businessNumber || site.id;
@@ -473,19 +510,16 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     }
 
     // 서버 매칭이 늦거나 실패해도, 고른 사업이 바로 아래 칸에 들어가게 한다.
-    setUpdates((prev) => applySiteLocally(candidate, site, prev));
     setMatchingSite(true);
     setLocalError(null);
     try {
+      await showChosenSite(site);
       const updated = await seoulNoticeCandidatesApi.matchSite(candidate.id, originalId, site.id);
       if (updated) {
         onCandidateChange(updated);
         setUpdates((prev) => {
           const nextUpdates = toEditableUpdates(updated);
-          const matched = nextUpdates.some(
-            (item) => item.publicRenovationDataId && item.unmatched !== true
-          );
-          return matched ? nextUpdates : applySiteLocally(candidate, site, prev);
+          return nextUpdates.some(isLinked) ? nextUpdates : applySiteLocally(candidate, site, prev);
         });
         setContent(getCandidateText(updated) || content);
       }
@@ -588,9 +622,9 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   };
 
   const handleSaveLabel = async () => {
-    const linked = updates.filter((item) => item.publicRenovationDataId && item.unmatched !== true);
+    const linked = updates.filter(isLinked);
     if (!linked.length) {
-      setLocalError('연결된 사업장이 없어 이름과 단계를 저장할 수 없습니다.');
+      setLocalError('연결된 사업장이 없습니다. 위 검색창에서 사업지를 먼저 골라 주세요.');
       return;
     }
     if (!window.confirm('사업장 이름과 반영 단계를 수정할까요?\n세대수 등 다른 숫자는 바뀌지 않습니다.')) return;
@@ -601,10 +635,22 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
       const result = await seoulNoticeCandidatesApi.correctAppliedLabel(candidate.id, uniqueUpdates);
       if (result.candidate) {
         onCandidateChange(result.candidate);
-        setUpdates(toEditableUpdates(result.candidate));
+        const saved = toEditableUpdates(result.candidate);
+        if (saved.some(isLinked)) setUpdates(saved);
       }
-      if (result.applyResult?.appliedCount === 0) {
-        setLocalError('단계는 저장됐지만 사이트 사업장에는 반영되지 않았습니다. 잠시 후 다시 시도해 주세요.');
+      // 서버 응답 문구만 믿지 않고, 사이트에 실제로 바뀐 단계를 다시 읽어 확인한다.
+      const notChanged: string[] = [];
+      for (const item of linked) {
+        if (!item.toStage) continue;
+        const site = await apiDataApi.getSiteDetail(String(item.publicRenovationDataId));
+        if (site && site.currentStage !== item.toStage) {
+          notChanged.push(`${item.renovationZoneName || item.projectName}: 현재 ${site.currentStage || '-'}`);
+        }
+      }
+      if (result.applyResult?.appliedCount === 0 || notChanged.length > 0) {
+        setLocalError(
+          `저장 요청은 보냈지만 사이트 단계가 바뀌지 않았습니다. 서버 확인이 필요합니다. ${notChanged.join(', ')}`.trim()
+        );
         return;
       }
       alert(result.message || '이름과 단계를 수정했습니다.');
@@ -707,7 +753,11 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
         )}
 
         {(detailError || localError) && (
-          <div className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-sm">
+          <div
+            ref={errorRef}
+            role="alert"
+            className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-sm"
+          >
             {localError || detailError}
           </div>
         )}
