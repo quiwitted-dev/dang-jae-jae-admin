@@ -593,6 +593,26 @@ export const apiDataApi = {
     const response = await apiClient.get<ApiResponse<PublicRenovationData>>(`/api/api-data/${id}`);
     return response.data;
   },
+
+  getSiteDetail: async (id: string): Promise<Record<string, unknown> | null> => {
+    try {
+      const admin = await apiClient.get<ApiResponse<PublicRenovationData>>(`/api/api-data/${id}`);
+      const data = (admin.data as any)?.data || admin.data;
+      if (data && typeof data === 'object' && (data as any).id) {
+        return data as Record<string, unknown>;
+      }
+    } catch {
+      // 공개 상세로 한 번 더 시도
+    }
+    try {
+      const publicDetail = await apiClient.get(`/api/submission/public/${id}`);
+      const data = publicDetail.data?.data || publicDetail.data;
+      if (data && typeof data === 'object' && data.id) return data as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+    return null;
+  },
 };
 
 // 메인 타이틀 API

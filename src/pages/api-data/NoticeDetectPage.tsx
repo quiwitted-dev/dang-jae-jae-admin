@@ -218,16 +218,25 @@ const NoticeDetectPage: React.FC = () => {
       }
 
       if (status === 'APPLIED') {
+        const appliedCount = result.applyResult?.appliedCount;
         setApplyResult(
           result.applyResult || {
             message: result.message || '사이트 반영이 완료되었습니다.',
           }
         );
-        alert(
-          result.applyResult?.appliedCount != null
-            ? `반영 완료: ${result.applyResult.appliedCount}개 사업 적용`
-            : result.message || '사이트 반영이 완료되었습니다.'
-        );
+        if (appliedCount === 0) {
+          const message =
+            '반영 요청은 처리됐지만 사이트 사업장은 0건 변경됐습니다. 상세에서 이름·단계 저장으로 다시 반영해 주세요.';
+          setError(message);
+          setDetailError(message);
+          alert(message);
+        } else {
+          alert(
+            appliedCount != null
+              ? `반영 완료: ${appliedCount}개 사업 적용`
+              : result.message || '사이트 반영이 완료되었습니다.'
+          );
+        }
       }
     } catch (err: any) {
       const httpStatus = err?.response?.status;
