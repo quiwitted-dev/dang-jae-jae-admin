@@ -429,6 +429,10 @@ export interface OlderNoticeField {
   storedSource: string;
   storedDate: string | null;
   storedDateLabel: string | null;
+  /** 저장값의 근거가 된 고시·심의. 예: 서울시 고시 제2026-701호 */
+  storedSourceName?: string;
+  /** 수동으로 넣은 고시·심의 값의 입력일. 비교에는 storedDate 를 쓴다. */
+  storedEntryDate?: string;
   incomingValue: string | number | null;
   /** 고시가 아니라 관리자가 직접 적은 값 */
   handEdited?: boolean;
