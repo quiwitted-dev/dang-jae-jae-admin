@@ -14,7 +14,7 @@ const formatValue = (value: OlderNoticeField['storedValue']) => {
 };
 
 const formatSource = (row: OlderNoticeField) =>
-  [row.storedSource, row.storedDateLabel, row.storedDate].filter(Boolean).join(' · ');
+  [row.storedSourceName || row.storedSource, row.storedDateLabel, row.storedDate].filter(Boolean).join(' · ');
 
 const FieldTable: React.FC<{
   rows: OlderNoticeField[];
@@ -39,6 +39,11 @@ const FieldTable: React.FC<{
                 {formatValue(row.storedValue)}
               </p>
               <p className="text-xs text-gray-500">{formatSource(row)}</p>
+              {row.storedEntryDate && (
+                <p className="text-xs text-gray-400">
+                  수동 입력 {row.storedEntryDate} · {row.storedDateLabel || '고시일'} 기준으로 비교
+                </p>
+              )}
               {row.reason && <p className="text-xs text-gray-500">{row.reason}</p>}
             </td>
             <td className="px-3 py-2">
