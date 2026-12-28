@@ -45,6 +45,7 @@ const FieldTable: React.FC<{
               <p className="max-h-96 overflow-y-auto whitespace-pre-wrap">
                 {formatValue(row.incomingValue)}
               </p>
+              {row.handEdited && <p className="text-xs text-gray-500">직접 입력한 값</p>}
             </td>
           </tr>
         ))}
@@ -56,7 +57,7 @@ const FieldTable: React.FC<{
 /** 저장값이 이 고시보다 새 값이거나 앞뒤를 확인할 수 없는 항목 */
 export const OlderNoticeDetails: React.FC<OlderNoticeProps> = ({ check, fieldLabels }) => {
   const noticeDate = check.noticeDate ? `${check.noticeDateLabel} ${check.noticeDate}` : '날짜 모름';
-  const incomingHeader = `이 고시의 값 (${noticeDate})`;
+  const incomingHeader = `반영할 값 (${noticeDate})`;
   return (
     <div className="space-y-4">
       {check.sites.map((site) => (
@@ -159,8 +160,8 @@ export const OlderNoticeDialog: React.FC<OlderNoticeDialogProps> = ({
     >
       <p className="mb-4 text-sm text-gray-700">
         {newer
-          ? '반영하면 아래의 새로운 저장값이 이 고시의 값으로 바뀝니다. 취소하면 사이트 값은 그대로입니다.'
-          : '반영하면 아래 저장값이 이 고시의 값으로 바뀝니다. 취소하면 사이트 값은 그대로입니다.'}
+          ? '반영하면 아래의 새로운 저장값이 오른쪽 값으로 바뀝니다. 취소하면 사이트 값은 그대로입니다.'
+          : '반영하면 아래 저장값이 오른쪽 값으로 바뀝니다. 취소하면 사이트 값은 그대로입니다.'}
       </p>
       <OlderNoticeDetails check={check} fieldLabels={fieldLabels} />
     </Modal>

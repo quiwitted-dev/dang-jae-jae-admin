@@ -8,33 +8,29 @@ import type {
   NoticeCandidateApplyResult,
   NoticeCandidateStatus,
   NoticeCandidateUpdateItem,
-  NoticeFieldDiff,
   NoticeSiteSearchItem,
   OlderNoticeCheck,
 } from '../../types';
 import { OlderNoticeDialog, OlderNoticePanel } from './OlderNoticeWarning';
-
-const FIELD_LABELS: Record<string, string> = {
-  newConstructionUnits: '신축세대수',
-  rentalUnits: '임대세대수',
-  totalSaleUnits: '분양세대총수',
-  generalSaleUnits: '일반분양 세대수',
-  newConstructionFloors: '지상층수',
-  undergroundFloors: '지하층수',
-  projectAreaM2: '정비구역면적(㎡)',
-  residentialLandAreaM2: '택지면적(㎡)',
-  buildingFloorAreaM2: '건축연면적(㎡)',
-  buildingCoverageRatio: '건폐율(%)',
-  volumeRatio: '용적률(%)',
-  buildingHeight: '건물높이(m)',
-  unitsUnder60M2: '60㎡ 미만 분양',
-  units60To85M2: '60~85㎡ 분양',
-  unitsOver85M2: '85㎡ 초과 분양',
-  rentalUnitsUnder40M2: '40㎡ 미만 임대',
-  rentalUnits40To50M2: '40~50㎡ 임대',
-  rentalUnitsOver50M2: '50㎡ 초과 임대',
-  ownerCount: '토지등소유자',
-};
+import {
+  EDITABLE_FIELD_KEYS,
+  FIELD_LABELS,
+  adjustOlderNotice,
+  blankRow,
+  editName,
+  editNumber,
+  editStage,
+  getCandidateText,
+  hasEdits,
+  isEdited,
+  isLinked,
+  keepEditsAfterLink,
+  linkByHand,
+  readDiff,
+  readRows,
+  rowName,
+  toRequestRows,
+} from './noticeRows';
 
 const WARNING_FIELD_LABELS: Record<string, string> = {
   ...FIELD_LABELS,
@@ -81,8 +77,6 @@ const readVision = (candidate: NoticeCandidate) => {
   return null;
 };
 
-const EDITABLE_FIELD_KEYS = Object.keys(FIELD_LABELS);
-
 const STAGE_OPTIONS = [
   '통합심의통과',
   '조합설립인가',
@@ -93,21 +87,6 @@ const STAGE_OPTIONS = [
   '추진위원회승인',
 ];
 
-const UPDATE_COLLECTION_KEYS = [
-  'updates',
-  'unmatchedUpdates',
-  'changes',
-  'proposedChanges',
-  'parsedItems',
-  'parsedProjects',
-  'projects',
-  'matches',
-  'items',
-  'targets',
-  'results',
-  'siteUpdates',
-] as const;
-
 const formatDateTime = (value?: string | null) => {
   if (!value) return '-';
   const date = new Date(value);
@@ -115,221 +94,33 @@ const formatDateTime = (value?: string | null) => {
   return date.toLocaleString('ko-KR');
 };
 
-const asRecord = (value: unknown): Record<string, unknown> | null => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
-};
-
-const pickString = (item: Record<string, unknown>, keys: string[]) => {
-  for (const key of keys) {
-    const value = item[key];
-    if (typeof value === 'string' && value.trim()) return value.trim();
-    if (typeof value === 'number') return String(value);
-  }
-  return '';
-};
-
-const getCandidateText = (candidate: NoticeCandidate) =>
-  pickString(candidate, ['content', 'summary', 'body', 'rawContent', 'html']) || '';
-
-const normalizeFields = (
-  fields?: NoticeCandidateUpdateItem['fields']
-): Record<string, NoticeFieldDiff> => {
-  const next: Record<string, NoticeFieldDiff> = {};
-  if (!fields) return next;
-  Object.entries(fields).forEach(([key, value]) => {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      const diff = value as NoticeFieldDiff;
-      next[key] = {
-        before: diff.before ?? null,
-        after: diff.after ?? null,
-      };
-    } else if (value !== undefined) {
-      next[key] = { before: null, after: value as string | number | null };
-    }
-  });
-  return next;
-};
-
-export const collectUpdateItems = (candidate: NoticeCandidate): NoticeCandidateUpdateItem[] => {
-  const collected: NoticeCandidateUpdateItem[] = [];
-
-  const pushValue = (value: unknown) => {
-    if (!value) return;
-    if (Array.isArray(value)) {
-      value.forEach((entry) => {
-        const record = asRecord(entry);
-        if (record) collected.push(record as NoticeCandidateUpdateItem);
-      });
-      return;
-    }
-    const record = asRecord(value);
-    if (!record) return;
-    let nested = false;
-    for (const key of UPDATE_COLLECTION_KEYS) {
-      if (Array.isArray(record[key])) {
-        nested = true;
-        pushValue(record[key]);
-      }
-    }
-    if (!nested) collected.push(record as NoticeCandidateUpdateItem);
-  };
-
-  UPDATE_COLLECTION_KEYS.forEach((key) => pushValue(candidate[key]));
-  return dedupeUpdateItems(collected);
-};
-
-const updateItemKey = (item: NoticeCandidateUpdateItem) =>
-  String(
-    item.publicRenovationDataId ||
-      item.originalId ||
-      item.businessNumber ||
-      `${item.renovationZoneName || item.projectName || ''}|${item.district || ''}`
-  );
-
-const mergeUpdateItems = (
-  current: NoticeCandidateUpdateItem,
-  incoming: NoticeCandidateUpdateItem
-): NoticeCandidateUpdateItem => ({
-  ...current,
-  ...incoming,
-  publicRenovationDataId: incoming.publicRenovationDataId || current.publicRenovationDataId,
-  originalId: incoming.originalId || current.originalId,
-  businessNumber: incoming.businessNumber || current.businessNumber,
-  renovationZoneName:
-    incoming.renovationZoneName || current.renovationZoneName || incoming.projectName || current.projectName,
-  fromStage: incoming.fromStage || current.fromStage,
-  toStage: incoming.toStage || current.toStage,
-  unmatched: incoming.publicRenovationDataId ? false : current.unmatched && incoming.unmatched,
-  fields: {
-    ...normalizeFields(current.fields),
-    ...normalizeFields(incoming.fields),
-  },
-});
-
-const dedupeUpdateItems = (items: NoticeCandidateUpdateItem[]): NoticeCandidateUpdateItem[] => {
-  const merged = new Map<string, NoticeCandidateUpdateItem>();
-  items.forEach((item) => {
-    const key = updateItemKey(item);
-    if (!key || key === '|') {
-      merged.set(`anon-${merged.size}`, item);
-      return;
-    }
-    const existing = merged.get(key);
-    merged.set(key, existing ? mergeUpdateItems(existing, item) : item);
-  });
-  return Array.from(merged.values());
-};
-
-const inferStageFromText = (text: string) => {
-  if (/사업시행\s*(계획)?인가/.test(text)) return '사업시행인가';
-  if (/관리처분/.test(text)) return '관리처분인가';
-  if (/조합설립/.test(text)) return '조합설립인가';
-  if (/통합심의/.test(text)) return '통합심의통과';
-  return '';
-};
-
-const defaultStageForCandidate = (candidate: NoticeCandidate) => {
-  const inferred = inferStageFromText(`${candidate.title || ''} ${getCandidateText(candidate)}`);
-  if (inferred) return inferred;
-  return String(candidate.source || '').toUpperCase() === 'SIBO' ? '' : '통합심의통과';
-};
-
-const toEditableUpdates = (candidate: NoticeCandidate): NoticeCandidateUpdateItem[] => {
-  const defaultStage = defaultStageForCandidate(candidate);
-  return dedupeUpdateItems(collectUpdateItems(candidate)).map((item) => ({
-    ...item,
-    fromStage:
-      pickString(item, ['fromStage', 'previousStage', 'oldStage', 'currentStage']) ||
-      item.fromStage ||
-      '',
-    toStage:
-      pickString(item, ['toStage', 'newStage', 'proposedStage', 'targetStage']) ||
-      item.toStage ||
-      defaultStage,
-    renovationZoneName:
-      pickString(item, ['renovationZoneName', 'projectName', 'name', 'title']) ||
-      item.renovationZoneName ||
-      '',
-    fields: normalizeFields(item.fields),
-  }));
-};
-
-const applySiteLocally = (
-  candidate: NoticeCandidate,
-  site: NoticeSiteSearchItem,
-  currentUpdates: NoticeCandidateUpdateItem[]
-): NoticeCandidateUpdateItem[] => {
-  const defaultStage = defaultStageForCandidate(candidate);
-  const matched: NoticeCandidateUpdateItem = {
-    publicRenovationDataId: site.id,
-    renovationZoneName: site.renovationZoneName || site.projectName || site.address || '선택한 사업',
-    projectName: site.projectName,
-    district: site.district,
-    originalId: site.originalId,
-    businessNumber: site.businessNumber || site.originalId,
-    fromStage: site.currentStage || '',
-    toStage: defaultStage,
-    unmatched: false,
-  };
-
-  const emptyIndex = currentUpdates.findIndex(
-    (item) =>
-      !item.publicRenovationDataId ||
-      item.unmatched === true ||
-      !String(item.renovationZoneName || item.projectName || '').trim()
-  );
-
-  if (emptyIndex >= 0) {
-    return currentUpdates.map((item, index) =>
-      index === emptyIndex
-        ? {
-            ...item,
-            ...matched,
-            toStage: item.toStage || matched.toStage,
-            fields: item.fields,
-          }
-        : item
-    );
-  }
-
-  if (currentUpdates.some((item) => item.publicRenovationDataId === site.id)) {
-    return currentUpdates;
-  }
-  return [...currentUpdates, matched];
-};
-
-const isLinked = (item: NoticeCandidateUpdateItem) =>
-  !!item.publicRenovationDataId && item.unmatched !== true;
-
 const fillFromSiteDetail = async (
   item: NoticeCandidateUpdateItem
 ): Promise<NoticeCandidateUpdateItem> => {
   if (!item.publicRenovationDataId) return item;
   const site = await apiDataApi.getSiteDetail(String(item.publicRenovationDataId));
   if (!site) return item;
-  const fields = normalizeFields(item.fields);
+  const fields = { ...item.fields };
   EDITABLE_FIELD_KEYS.forEach((key) => {
-    const currentValue = site[key];
-    const existing = fields[key] || { before: null, after: null };
-    if (
-      (existing.before == null || existing.before === '') &&
-      currentValue != null &&
-      currentValue !== ''
-    ) {
-      fields[key] = { ...existing, before: currentValue as string | number };
+    const diff = readDiff(item, key);
+    const stored = site[key];
+    if ((diff.before == null || diff.before === '') && stored != null && stored !== '') {
+      fields[key] = { ...diff, before: stored as string | number };
     }
   });
   return {
     ...item,
     renovationZoneName:
-      item.renovationZoneName || String(site.renovationZoneName || site.projectName || ''),
-    projectName: item.projectName || String(site.projectName || ''),
+      item.renovationZoneName ||
+      (isEdited(item, 'projectName') ? '' : String(site.renovationZoneName || site.projectName || '')),
     district: item.district || String(site.district || ''),
     fromStage: item.fromStage || String(site.currentStage || ''),
     fields,
   };
 };
+
+const candidateVersion = (candidate: NoticeCandidate) =>
+  `${candidate.id}|${candidate.updatedAt}|${candidate.status}`;
 
 interface NoticeDetectDetailModalProps {
   candidate: NoticeCandidate | null;
@@ -362,10 +153,8 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 }) => {
   const [content, setContent] = useState('');
   const [updates, setUpdates] = useState<NoticeCandidateUpdateItem[]>([]);
-  const [savingContent, setSavingContent] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [savingLabel, setSavingLabel] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [siteQuery, setSiteQuery] = useState('');
   const debouncedSiteQuery = useDebounce(siteQuery, 350);
@@ -374,9 +163,13 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   const [matchingSite, setMatchingSite] = useState(false);
   const [creatingSite, setCreatingSite] = useState(false);
   const [hydrating, setHydrating] = useState(false);
+  /** 창을 연 뒤 화면에서 값을 바꿨는지. 바꿨으면 오래된 고시 비교를 서버가 다시 한다. */
+  const [changed, setChanged] = useState(false);
   const [olderNotice, setOlderNotice] = useState<{ check: OlderNoticeCheck; action: 'apply' | 'label' } | null>(null);
 
   const loadedCandidateId = useRef<string | null>(null);
+  /** 화면에서 고친 값을 직접 이어 붙인 서버 응답. 이 응답으로 행을 다시 불러오면 고친 값이 사라진다. */
+  const keptVersion = useRef<string | null>(null);
   const errorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -388,16 +181,19 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   useEffect(() => {
     if (!candidate) {
       loadedCandidateId.current = null;
+      keptVersion.current = null;
       return;
     }
+    if (keptVersion.current === candidateVersion(candidate)) return;
     let cancelled = false;
     const sameCandidate = loadedCandidateId.current === candidate.id;
     loadedCandidateId.current = candidate.id;
-    const next = toEditableUpdates(candidate);
+    const next = readRows(candidate);
 
     setContent(getCandidateText(candidate));
     // 화면에서 고른 사업지는 같은 고시 안에서만 유지한다. 다른 고시로 넘어가면 엉뚱한 사업지에 반영될 수 있다.
     setUpdates((prev) => (sameCandidate && !next.some(isLinked) && prev.some(isLinked) ? prev : next));
+    setChanged(false);
     setLocalError(null);
     setHydrating(false);
     setOlderNotice(null);
@@ -411,7 +207,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
       setHydrating(true);
       try {
         const hydrated = await Promise.all(next.map(fillFromSiteDetail));
-        if (!cancelled) setUpdates(dedupeUpdateItems(hydrated));
+        if (!cancelled) setUpdates(hydrated);
       } finally {
         if (!cancelled) setHydrating(false);
       }
@@ -462,115 +258,91 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
 
   if (!candidate) return null;
 
-  const busy = updating || savingContent || savingDraft || savingLabel || uploading || matchingSite || creatingSite || hydrating;
+  const busy = updating || savingDraft || savingLabel || matchingSite || creatingSite || hydrating;
   const vision = readVision(candidate);
   const canApply = updates.some(isLinked);
+  const isApplied = candidate.status === 'APPLIED';
+  const olderNoticeOnScreen =
+    !isApplied && candidate.sourceDateNotice ? adjustOlderNotice(candidate.sourceDateNotice, updates) : null;
+  /** 원문을 고쳤을 때만 보낸다. */
+  const editedContent = content !== getCandidateText(candidate) ? content : undefined;
 
-  const updateItemField = (index: number, patch: Partial<NoticeCandidateUpdateItem>) => {
-    setUpdates((prev) => prev.map((item, i) => (i === index ? { ...item, ...patch } : item)));
-  };
-
-  const updateItemDiff = (
-    index: number,
-    fieldKey: string,
-    side: 'before' | 'after',
-    value: string
-  ) => {
-    setUpdates((prev) =>
-      prev.map((item, i) => {
-        if (i !== index) return item;
-        const fields = normalizeFields(item.fields);
-        const current = fields[fieldKey] || { before: null, after: null };
-        fields[fieldKey] = {
-          ...current,
-          [side]: value === '' ? null : value,
-        };
-        return { ...item, fields };
-      })
-    );
+  const editRow = (index: number, edit: (row: NoticeCandidateUpdateItem) => NoticeCandidateUpdateItem) => {
+    setChanged(true);
+    setUpdates((prev) => prev.map((row, i) => (i === index ? edit(row) : row)));
   };
 
   const removeUpdate = (index: number) => {
+    setChanged(true);
     setUpdates((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const showChosenSite = async (site: NoticeSiteSearchItem) => {
+  const showRows = async (rows: NoticeCandidateUpdateItem[]) => {
     const candidateId = candidate.id;
-    const chosen = applySiteLocally(candidate, site, updates);
-    setUpdates(chosen);
-    const filled = await Promise.all(chosen.map(fillFromSiteDetail));
-    if (loadedCandidateId.current === candidateId) setUpdates(filled);
+    const filled = await Promise.all(rows.map(fillFromSiteDetail));
+    if (loadedCandidateId.current !== candidateId) return;
+    setChanged(true);
+    setUpdates(filled);
+  };
+
+  /** 사업장을 연결한 서버 응답을 받되, 화면에서 이미 고친 값과 원문은 남긴다. */
+  const showLinkedCandidate = async (updated: NoticeCandidate, rows: NoticeCandidateUpdateItem[]) => {
+    keptVersion.current = candidateVersion(updated);
+    onCandidateChange(updated);
+    if (editedContent === undefined) setContent(getCandidateText(updated));
+    await showRows(rows);
   };
 
   const chooseSite = async (site: NoticeSiteSearchItem) => {
-    if (candidate.status === 'APPLIED') {
-      if (updates.some(isLinked)) {
-        setLocalError('이미 사업장이 연결된 반영완료 고시입니다. 이름과 단계만 고칠 수 있습니다.');
-        return;
-      }
-      // 사업장 연결 없이 반영완료가 된 고시는 화면에서 연결하고, 저장은 이름·단계 저장으로 한다.
-      setMatchingSite(true);
-      setLocalError(null);
-      try {
-        await showChosenSite(site);
-        setSiteQuery('');
-        setSiteResults([]);
-      } finally {
-        setMatchingSite(false);
-      }
+    if (isApplied && canApply) {
+      setLocalError('이미 사업장이 연결된 반영완료 고시입니다. 이름과 단계만 고칠 수 있습니다.');
       return;
     }
-    const originalId = site.originalId || site.businessNumber || site.id;
-    if (!originalId) {
-      setLocalError('선택한 사업에 고유번호가 없습니다.');
+    if (updates.some((row) => isLinked(row) && String(row.publicRenovationDataId) === String(site.id))) {
+      setLocalError('이미 아래에 있는 사업장입니다.');
       return;
     }
+    const detected = updates.filter((row) => !row.added);
+    const source = String(candidate.source || '').toUpperCase();
+    // 이 고시의 사업장을 정하는 경우에만 서버가 판독 수치를 다시 붙인다. 함께 고칠 다른 사업장은 화면에서 행만 더한다.
+    const isNoticeSite =
+      !isApplied &&
+      (source === 'SIBO' || source === 'IR_PRESS') &&
+      !updates.some((row) => row.added && !isLinked(row)) &&
+      (detected.length <= 1 || detected.some((row) => !isLinked(row)));
+    const originalId = site.originalId || site.businessNumber;
 
-    // 서버 매칭이 늦거나 실패해도, 고른 사업이 바로 아래 칸에 들어가게 한다.
     setMatchingSite(true);
     setLocalError(null);
     try {
-      await showChosenSite(site);
-      const updated = await seoulNoticeCandidatesApi.matchSite(candidate.id, originalId, site.id);
-      if (updated) {
-        onCandidateChange(updated);
-        setUpdates((prev) => {
-          const nextUpdates = toEditableUpdates(updated);
-          return nextUpdates.some(isLinked) ? nextUpdates : applySiteLocally(candidate, site, prev);
-        });
-        setContent(getCandidateText(updated) || content);
-      }
+      const updated =
+        isNoticeSite && originalId
+          ? await seoulNoticeCandidatesApi.matchSite(candidate.id, originalId, site.id)
+          : null;
+      const rows = (updated && keepEditsAfterLink(updates, updated, String(site.id))) || linkByHand(updates, site);
+      if (updated) await showLinkedCandidate(updated, rows);
+      else await showRows(rows);
       setSiteQuery('');
       setSiteResults([]);
     } catch (err: any) {
-      setLocalError(
-        err?.response?.data?.error ||
-          err?.message ||
-          '서버 매칭은 실패했지만, 선택한 사업은 화면에 넣어 두었습니다. 값을 확인한 뒤 반영하기를 눌러 주세요.'
-      );
-      setSiteQuery('');
-      setSiteResults([]);
+      setLocalError(err?.response?.data?.error || '사업장을 연결하지 못했습니다. 잠시 뒤 다시 골라 주세요.');
     } finally {
       setMatchingSite(false);
     }
   };
 
   const createSite = async () => {
-    if (candidate.status === 'APPLIED') {
+    if (isApplied) {
       setLocalError('이미 반영된 고시입니다.');
       return;
     }
-    const named = updates.find((item) => String(item.renovationZoneName || item.projectName || '').trim());
-    const projectName = String(named?.renovationZoneName || named?.projectName || candidate.title || '').trim();
+    const named = updates.find((item) => !item.added && rowName(item).trim());
+    const projectName = (named ? rowName(named) : String(candidate.title || '')).trim();
     setCreatingSite(true);
     setLocalError(null);
     try {
       const updated = await seoulNoticeCandidatesApi.createSite(candidate.id, projectName || undefined);
-      if (updated) {
-        onCandidateChange(updated);
-        setUpdates(toEditableUpdates(updated));
-        setContent(getCandidateText(updated) || content);
-      }
+      if (updated) await showLinkedCandidate(updated, keepEditsAfterLink(updates, updated) || readRows(updated));
       setSiteQuery('');
       setSiteResults([]);
     } catch (err: any) {
@@ -580,79 +352,33 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     }
   };
 
-  const handleSaveAndParse = async () => {
-    setSavingContent(true);
-    setLocalError(null);
-    try {
-      const updated = await seoulNoticeCandidatesApi.saveContent(candidate.id, content, {
-        parse: true,
-        status: 'REVIEWING',
-      });
-      if (updated) {
-        onCandidateChange(updated);
-        setUpdates(toEditableUpdates(updated));
-        setContent(getCandidateText(updated) || content);
-      }
-    } catch (err: any) {
-      setLocalError(err?.response?.data?.error || err?.message || '원문 저장/파싱에 실패했습니다.');
-    } finally {
-      setSavingContent(false);
-    }
-  };
-
-  const handleUpload = async (file: File | null) => {
+  const handleReadTextFile = async (file: File | null) => {
     if (!file) return;
-    setUploading(true);
-    setLocalError(null);
     try {
-      const updated = await seoulNoticeCandidatesApi.uploadContentFile(candidate.id, file, {
-        parse: true,
-      });
-      if (updated) {
-        onCandidateChange(updated);
-        setUpdates(toEditableUpdates(updated));
-        setContent(getCandidateText(updated) || content);
-      }
-    } catch (err: any) {
-      // 서버 업로드 실패 시 텍스트 파일은 로컬로 읽어 붙여넣기란에 채움
-      const status = err?.response?.status;
-      if (file.type.startsWith('text/') || /\.(txt|csv|md)$/i.test(file.name)) {
-        try {
-          const text = await file.text();
-          setContent(text);
-          setLocalError(
-            '파일 업로드 API 응답이 없어 텍스트만 불러왔습니다. [원문 저장·파싱]을 눌러 주세요.'
-          );
-        } catch {
-          setLocalError(err?.response?.data?.error || err?.message || '파일 처리에 실패했습니다.');
-        }
-      } else if (status === 404) {
-        setLocalError(
-          '서버 파일 업로드 API가 아직 없거나 경로가 다릅니다. 원문 텍스트를 복사해 붙여넣기 후 [원문 저장·파싱]을 사용해 주세요.'
-        );
-      } else {
-        setLocalError(err?.response?.data?.error || err?.message || '파일 업로드에 실패했습니다.');
-      }
-    } finally {
-      setUploading(false);
+      setContent(await file.text());
+      setLocalError(null);
+    } catch {
+      setLocalError('파일을 읽지 못했습니다. 원문을 복사해 붙여넣어 주세요.');
     }
   };
 
   const handleApply = async (confirmed = false) => {
-    const linkedIds = new Set(updates.filter(isLinked).map((item) => String(item.publicRenovationDataId)));
+    const lost = updates.find((row) => !isLinked(row) && hasEdits(row));
+    if (lost) {
+      setLocalError(
+        `"${rowName(lost) || '빈 사업 행'}"은(는) 사업장과 연결되지 않아 적은 값을 저장할 수 없습니다. 사업장을 고르거나 행을 지워 주세요.`
+      );
+      return;
+    }
+    setLocalError(null);
     const known = candidate.sourceDateNotice;
-    // 화면에서 사업지를 바꿨으면 미리 받은 비교가 맞지 않는다. 그때는 서버가 다시 비교해 돌려준다.
-    if (
-      !confirmed &&
-      known?.needsConfirmation &&
-      known.sites.every((site) => linkedIds.has(site.publicRenovationDataId))
-    ) {
+    if (!confirmed && !changed && known?.needsConfirmation) {
       setOlderNotice({ check: known, action: 'apply' });
       return;
     }
     const refused = await onStatusChange(candidate.id, 'APPLIED', {
-      content,
-      updates: dedupeUpdateItems(updates),
+      content: editedContent,
+      updates: toRequestRows(updates),
       confirmOlderNotice: confirmed,
     });
     setOlderNotice(refused ? { check: refused, action: 'apply' } : null);
@@ -668,14 +394,13 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     setSavingLabel(true);
     setLocalError(null);
     try {
-      const uniqueUpdates = dedupeUpdateItems(updates);
-      const result = await seoulNoticeCandidatesApi.correctAppliedLabel(candidate.id, uniqueUpdates, {
+      const result = await seoulNoticeCandidatesApi.correctAppliedLabel(candidate.id, updates, {
         confirmOlderNotice: confirmed,
       });
       setOlderNotice(null);
       if (result.candidate) {
         onCandidateChange(result.candidate);
-        const saved = toEditableUpdates(result.candidate);
+        const saved = readRows(result.candidate);
         if (saved.some(isLinked)) setUpdates(saved);
       }
       // 서버 응답 문구만 믿지 않고, 사이트에 실제로 바뀐 단계를 다시 읽어 확인한다.
@@ -710,11 +435,11 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     try {
       const updated = await seoulNoticeCandidatesApi.saveUpdatesDraft(
         candidate.id,
-        dedupeUpdateItems(updates),
-        content
+        toRequestRows(updates),
+        editedContent
       );
       if (updated) onCandidateChange(updated);
-      alert('검토중 초안이 저장되었습니다.');
+      alert('초안을 저장했습니다. 사이트에는 아직 반영되지 않았습니다.');
     } catch (err: any) {
       setLocalError(err?.response?.data?.error || err?.message || '초안 저장에 실패했습니다.');
     } finally {
@@ -751,15 +476,17 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
               제외
             </button>
           )}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleSaveDraft}
-            className="px-4 py-2 text-sm border border-gray-300 text-gray-700 rounded hover:bg-gray-50 disabled:opacity-50"
-          >
-            {savingDraft ? '저장 중...' : '초안 저장'}
-          </button>
-          {candidate.status === 'APPLIED' && (
+          {!isApplied && (
+            <button
+              type="button"
+              disabled={busy || loading}
+              onClick={handleSaveDraft}
+              className="px-4 py-2 text-sm border border-gray-300 text-gray-700 rounded hover:bg-gray-50 disabled:opacity-50"
+            >
+              {savingDraft ? '저장 중...' : '초안 저장'}
+            </button>
+          )}
+          {isApplied && (
             <button
               type="button"
               disabled={busy}
@@ -769,10 +496,10 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
               {savingLabel ? '저장 중...' : '이름·단계 저장'}
             </button>
           )}
-          {candidate.status !== 'APPLIED' && (
+          {!isApplied && (
             <button
               type="button"
-              disabled={busy || !canApply}
+              disabled={busy || loading || !canApply}
               onClick={() => handleApply()}
               className="px-4 py-2 text-sm bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50"
             >
@@ -782,7 +509,8 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
         </div>
       }
     >
-      <div className="space-y-6">
+      {/* 저장된 값을 불러오거나 저장하는 동안 고친 값이 덮이지 않게 입력을 막는다. */}
+      <fieldset disabled={busy || loading} className="space-y-6" style={{ minWidth: 0 }}>
         {loading && (
           <div className="flex items-center text-sm text-gray-500">
             <ArrowPathIcon className="h-4 w-4 animate-spin mr-2" />
@@ -803,14 +531,43 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
         {applyResult && (
           <div className="bg-green-50 border border-green-200 text-green-800 p-3 rounded text-sm">
             <p className="font-medium">반영 결과</p>
-            <p className="mt-1">
-              {applyResult.message ||
-                `적용 ${applyResult.appliedCount ?? 0}건` +
-                  (applyResult.unmatchedCount != null
-                    ? ` · 미매칭 ${applyResult.unmatchedCount}건`
-                    : '')}
-            </p>
+            {applyResult.applied?.map((site) => (
+              <div key={site.publicRenovationDataId} className="mt-2">
+                <p className="font-semibold">{site.projectName || '사업장'}</p>
+                {site.changes?.length ? (
+                  <ul className="mt-1 text-gray-700">
+                    {site.changes.map((change) => (
+                      <li key={change.field}>
+                        {FIELD_LABELS[change.field] || change.label.replace(' (직접 입력)', '')}
+                        {change.handEdited ? ' (직접 입력)' : ''}: {change.before} → {change.after}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-gray-700">바뀐 값이 없습니다.</p>
+                )}
+              </div>
+            ))}
+            {updates
+              .filter(
+                (row) =>
+                  isLinked(row) &&
+                  !applyResult.applied?.some(
+                    (site) => String(site.publicRenovationDataId) === String(row.publicRenovationDataId)
+                  )
+              )
+              .map((row) => (
+                <p key={String(row.publicRenovationDataId)} className="mt-2 text-gray-700">
+                  {rowName(row)}: 화면의 값이 이미 저장된 값과 같아 바뀐 것이 없습니다.
+                </p>
+              ))}
           </div>
+        )}
+
+        {candidate.draftSavedAt && (
+          <p className="text-sm text-gray-700">
+            {formatDateTime(candidate.draftSavedAt)}에 저장한 초안입니다. 사이트에는 아직 반영되지 않았습니다.
+          </p>
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
@@ -843,36 +600,40 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
         </div>
 
         <div>
-          <h4 className="text-sm font-semibold text-gray-900 mb-2">1) 원문 내용 보완</h4>
+          <h4 className="text-sm font-semibold text-gray-900 mb-2">1) 원문 내용</h4>
           <p className="text-xs text-gray-500 mb-2">
-            자동 파싱이 부족하면 원문 텍스트를 붙여넣거나 문서를 올린 뒤 저장·파싱하세요.
+            참고로 남겨 두는 글입니다. 여기에 적은 내용에서 숫자를 자동으로 읽지 않으니, 사이트에 저장할 값은 아래 2)에 직접 적어 주세요.
           </p>
           <textarea
             value={content}
             onChange={(e) => setContent(e.target.value)}
+            readOnly={isApplied}
             rows={7}
             placeholder="원문 내용을 붙여넣으세요"
             className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-2 px-3 py-2 text-sm border border-gray-300 rounded-md cursor-pointer hover:bg-gray-50">
-              파일 선택
-              <input
-                type="file"
-                className="hidden"
-                accept=".pdf,.hwp,.hwpx,.txt,.csv,.doc,.docx,image/*"
-                onChange={(e) => handleUpload(e.target.files?.[0] || null)}
-              />
-            </label>
-            <button
-              type="button"
-              disabled={busy || !content.trim()}
-              onClick={handleSaveAndParse}
-              className="px-3 py-2 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
-            >
-              {savingContent || uploading ? '처리 중...' : '원문 저장·파싱'}
-            </button>
-          </div>
+          {!isApplied && (
+            <div className="mt-2 flex flex-wrap items-center space-x-2">
+              <label className="inline-flex items-center px-3 py-2 text-sm border border-gray-300 rounded-md cursor-pointer hover:bg-gray-50">
+                글 파일 불러오기
+                <input
+                  type="file"
+                  className="hidden"
+                  accept=".txt,.csv,.md"
+                  onChange={(e) => handleReadTextFile(e.target.files?.[0] || null)}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy || editedContent === undefined}
+                onClick={handleSaveDraft}
+                className="px-3 py-2 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+              >
+                {savingDraft ? '저장 중...' : '원문 저장'}
+              </button>
+              <span className="text-xs text-gray-500">아래에서 고친 값도 초안으로 함께 저장됩니다.</span>
+            </div>
+          )}
         </div>
 
         <div>
@@ -883,9 +644,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
             </h4>
           </div>
 
-          {candidate.status !== 'APPLIED' && candidate.sourceDateNotice && (
-            <OlderNoticePanel check={candidate.sourceDateNotice} fieldLabels={WARNING_FIELD_LABELS} />
-          )}
+          {olderNoticeOnScreen && <OlderNoticePanel check={olderNoticeOnScreen} fieldLabels={WARNING_FIELD_LABELS} />}
 
           {vision?.isHousingProject === false ? (
             <div className="mb-3 rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
@@ -1007,23 +766,28 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                 <div key={`${item.publicRenovationDataId || 'u'}-${index}`} className="border border-gray-200 rounded-lg p-4">
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div className="flex-1 space-y-2">
-                      {candidate.status === 'APPLIED' ? (
+                      {isApplied ? (
                         <p className="text-xs text-blue-700">
                           반영완료 후에도 이름과 반영 단계를 고칠 수 있습니다. 고친 뒤 아래 이름·단계 저장을 누르면 사이트에 반영되고, 세대수 등 다른 숫자는 그대로입니다.
                         </p>
                       ) : null}
+                      {!isLinked(item) && (
+                        <p className="text-sm text-red-700">
+                          사업장과 연결되지 않아 이 행은 저장되지 않습니다. 위 검색창에서 사업장을 골라 주세요.
+                        </p>
+                      )}
                       <input
                         type="text"
-                        value={String(item.renovationZoneName || item.projectName || '')}
-                        onChange={(e) =>
-                          updateItemField(index, {
-                            renovationZoneName: e.target.value,
-                            projectName: e.target.value,
-                          })
-                        }
+                        value={rowName(item)}
+                        onChange={(e) => editRow(index, (row) => editName(row, e.target.value))}
                         className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm font-medium"
                         placeholder="사업/구역명"
                       />
+                      {isEdited(item, 'projectName') && (
+                        <p className="text-xs text-blue-700">
+                          {rowName(item).trim() ? '직접 입력' : '비워 두면 지금 이름을 그대로 둡니다.'}
+                        </p>
+                      )}
                       <div className="text-xs text-gray-500">
                         {[
                           item.district,
@@ -1052,26 +816,36 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                       <input
                         type="text"
                         value={String(item.fromStage || '')}
-                        onChange={(e) => updateItemField(index, { fromStage: e.target.value })}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
+                        readOnly
+                        className="w-full px-3 py-2 border border-gray-200 rounded-md text-sm bg-gray-50"
                       />
                     </div>
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">반영 예정 단계</label>
                       <select
                         value={String(item.toStage || '')}
-                        onChange={(e) => updateItemField(index, { toStage: e.target.value })}
+                        onChange={(e) => editRow(index, (row) => editStage(row, e.target.value))}
                         className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm"
                       >
-                        <option value="">선택</option>
-                        {STAGE_OPTIONS.map((stage) => (
+                        <option value="">단계 그대로 두기</option>
+                        {(item.toStage && !STAGE_OPTIONS.includes(item.toStage)
+                          ? [item.toStage, ...STAGE_OPTIONS]
+                          : STAGE_OPTIONS
+                        ).map((stage) => (
                           <option key={stage} value={stage}>
                             {stage}
                           </option>
                         ))}
                       </select>
+                      {isEdited(item, 'toStage') && <p className="mt-1 text-xs text-blue-700">직접 입력</p>}
                     </div>
                   </div>
+
+                  {!isApplied && (
+                    <p className="mb-2 text-xs text-gray-500">
+                      비워 둔 반영값은 저장하지 않고 지금 값을 그대로 둡니다. 저장된 값을 지우지 않습니다.
+                    </p>
+                  )}
 
                   <div className="overflow-x-auto border border-gray-100 rounded-md">
                     <table className="min-w-full text-sm">
@@ -1084,34 +858,31 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                       </thead>
                       <tbody className="divide-y divide-gray-100">
                         {EDITABLE_FIELD_KEYS.map((fieldKey) => {
-                          const diff = normalizeFields(item.fields)[fieldKey] || {
-                            before: null,
-                            after: null,
-                          };
+                          const diff = readDiff(item, fieldKey);
                           return (
                             <tr key={fieldKey}>
                               <td className="px-3 py-2 whitespace-nowrap text-gray-700">
                                 {FIELD_LABELS[fieldKey]}
                               </td>
                               <td className="px-3 py-2">
-                                <input
-                                  type="text"
-                                  value={diff.before ?? ''}
-                                  onChange={(e) =>
-                                    updateItemDiff(index, fieldKey, 'before', e.target.value)
-                                  }
-                                  className="w-full min-w-[90px] px-2 py-1 border border-gray-200 rounded text-sm"
-                                />
+                                {diff.before ?? '—'}
                               </td>
                               <td className="px-3 py-2">
                                 <input
                                   type="text"
+                                  aria-label={`${rowName(item)} ${FIELD_LABELS[fieldKey]} 반영값`}
                                   value={diff.after ?? ''}
-                                  onChange={(e) =>
-                                    updateItemDiff(index, fieldKey, 'after', e.target.value)
-                                  }
+                                  readOnly={isApplied}
+                                  onChange={(e) => editRow(index, (row) => editNumber(row, fieldKey, e.target.value))}
                                   className="w-full min-w-[90px] px-2 py-1 border border-gray-200 rounded text-sm"
                                 />
+                                {isEdited(item, fieldKey) && (
+                                  <p className="mt-1 text-xs text-blue-700">
+                                    {diff.after == null
+                                      ? '비워 두면 이 항목은 저장하지 않고 지금 값을 그대로 둡니다.'
+                                      : '직접 입력'}
+                                  </p>
+                                )}
                               </td>
                             </tr>
                           );
@@ -1124,29 +895,21 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() =>
-              setUpdates((prev) => [
-                ...prev,
-                {
-                  renovationZoneName: '',
-                  fromStage: '',
-                  toStage: defaultStageForCandidate(candidate),
-                  fields: EDITABLE_FIELD_KEYS.reduce<Record<string, NoticeFieldDiff>>((acc, key) => {
-                    acc[key] = { before: null, after: null };
-                    return acc;
-                  }, {}),
-                },
-              ])
-            }
-            className="mt-3 inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800"
-          >
-            <PlusIcon className="h-4 w-4" />
-            빈 사업 행 추가
-          </button>
+          {!isApplied && (
+            <button
+              type="button"
+              onClick={() => {
+                setChanged(true);
+                setUpdates((prev) => [...prev, blankRow()]);
+              }}
+              className="mt-3 inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800"
+            >
+              <PlusIcon className="h-4 w-4" />
+              빈 사업 행 추가
+            </button>
+          )}
         </div>
-      </div>
+      </fieldset>
       <OlderNoticeDialog
         check={olderNotice?.check ?? null}
         fieldLabels={WARNING_FIELD_LABELS}

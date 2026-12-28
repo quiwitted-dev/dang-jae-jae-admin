@@ -410,6 +410,10 @@ export interface NoticeCandidateUpdateItem {
   matchMethod?: string;
   changedFieldCount?: number;
   fields?: Record<string, NoticeFieldDiff | string | number | null>;
+  /** 관리자가 직접 고친 칸. 서버는 이 칸만 고시 값 대신 화면 값으로 저장한다. */
+  editedFields?: string[];
+  /** 고시에서 나온 행이 아니라 관리자가 추가한 사업 */
+  added?: boolean;
   action?: string;
   message?: string;
   note?: string;
@@ -426,6 +430,8 @@ export interface OlderNoticeField {
   storedDate: string | null;
   storedDateLabel: string | null;
   incomingValue: string | number | null;
+  /** 고시가 아니라 관리자가 직접 적은 값 */
+  handEdited?: boolean;
   reason?: string;
 }
 
@@ -445,6 +451,8 @@ export interface OlderNoticeCheck {
 
 export interface NoticeCandidate {
   sourceDateNotice?: OlderNoticeCheck | null;
+  /** 저장해 둔 초안이 있으면 저장한 시각 */
+  draftSavedAt?: string | null;
   id: string;
   status: NoticeCandidateStatus;
   source?: string;
@@ -556,7 +564,15 @@ export interface NoticeCandidateApplyResult {
   appliedFields?: string[] | Record<string, unknown>[];
   skippedCount?: number;
   unmatchedCount?: number;
+  /** 사업장별로 실제로 바뀐 값 */
+  applied?: NoticeAppliedSite[];
   message?: string;
+}
+
+export interface NoticeAppliedSite {
+  publicRenovationDataId: string;
+  projectName?: string | null;
+  changes?: { field: string; label: string; before: string; after: string; handEdited?: boolean }[];
 }
 
 export interface NoticeCandidateUpdateResponse {
@@ -573,6 +589,8 @@ export interface NoticeCandidateUpdateResponse {
   appliedCount?: number;
   appliedFields?: string[] | Record<string, unknown>[];
   applyResult?: NoticeCandidateApplyResult;
+  applied?: NoticeAppliedSite[];
+  draftSaved?: boolean;
   error?: string;
   message?: string;
 }

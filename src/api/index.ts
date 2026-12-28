@@ -813,6 +813,7 @@ const extractApplyResult = (
     return {
       appliedCount: response.appliedCount,
       appliedFields: response.appliedFields,
+      applied: response.applied,
       message: response.message,
     };
   }
@@ -903,7 +904,6 @@ export const seoulNoticeCandidatesApi = {
     options: {
       content?: string;
       updates?: NoticeCandidateUpdateItem[];
-      parse?: boolean;
       confirmOlderNotice?: boolean;
     } = {}
   ): Promise<{
@@ -916,12 +916,11 @@ export const seoulNoticeCandidatesApi = {
       `/api/admin/seoul-notices/candidates/${id}`,
       {
         status,
-        ...(options.content != null ? { content: options.content, text: options.content } : {}),
-        ...(options.updates ? { updates: options.updates } : {}),
-        ...(options.parse ? { parse: true, reparse: true, action: 'parse' } : {}),
+        ...(options.content != null ? { content: options.content } : {}),
+        ...(options.updates ? { updates: options.updates, editsMarked: true } : {}),
         ...(options.confirmOlderNotice ? { confirmOlderNotice: true } : {}),
       },
-      { timeout: status === 'APPLIED' || options.parse ? 180000 : 30000 }
+      { timeout: status === 'APPLIED' ? 180000 : 30000 }
     );
     if (!response.data?.success) {
       throw new Error(response.data?.error || '상태 변경에 실패했습니다.');
@@ -963,59 +962,7 @@ export const seoulNoticeCandidatesApi = {
     };
   },
 
-  /** 원문 텍스트 저장 + (서버 지원 시) 재파싱 */
-  saveContent: async (
-    id: string,
-    content: string,
-    options: { parse?: boolean; status?: NoticeCandidateStatus } = {}
-  ): Promise<NoticeCandidate | null> => {
-    const response = await apiClient.patch<NoticeCandidateUpdateResponse>(
-      `/api/admin/seoul-notices/candidates/${id}`,
-      {
-        content,
-        text: content,
-        ...(options.status ? { status: options.status } : { status: 'REVIEWING' }),
-        ...(options.parse === false
-          ? {}
-          : { parse: true, reparse: true, action: 'parse' }),
-      },
-      { timeout: 180000 }
-    );
-    if (!response.data?.success) {
-      throw new Error(response.data?.error || '원문 저장에 실패했습니다.');
-    }
-    return extractNoticeCandidateDetail(response.data);
-  },
-
-  /** 원문 파일 업로드 (PATCH multipart) */
-  uploadContentFile: async (
-    id: string,
-    file: File,
-    options: { parse?: boolean } = {}
-  ): Promise<NoticeCandidate | null> => {
-    const form = new FormData();
-    form.append('file', file);
-    form.append('status', 'REVIEWING');
-    if (options.parse !== false) {
-      form.append('parse', 'true');
-      form.append('reparse', 'true');
-      form.append('action', 'parse');
-    }
-    const response = await apiClient.patch<NoticeCandidateUpdateResponse>(
-      `/api/admin/seoul-notices/candidates/${id}`,
-      form,
-      {
-        timeout: 180000,
-        headers: { 'Content-Type': 'multipart/form-data' },
-      }
-    );
-    if (!response.data?.success) {
-      throw new Error(response.data?.error || '파일 업로드에 실패했습니다.');
-    }
-    return extractNoticeCandidateDetail(response.data);
-  },
-
-  /** 수동 수정한 updates 초안 저장 */
+  /** 고친 값과 원문을 초안으로 저장한다. 사이트 값은 바뀌지 않는다. */
   saveUpdatesDraft: async (
     id: string,
     updates: NoticeCandidateUpdateItem[],
@@ -1025,13 +972,14 @@ export const seoulNoticeCandidatesApi = {
       `/api/admin/seoul-notices/candidates/${id}`,
       {
         status: 'REVIEWING',
+        editsMarked: true,
         updates,
-        ...(content != null ? { content, text: content } : {}),
+        ...(content != null ? { content } : {}),
       },
       { timeout: 60000 }
     );
-    if (!response.data?.success) {
-      throw new Error(response.data?.error || '초안 저장에 실패했습니다.');
+    if (!response.data?.success || response.data.draftSaved !== true) {
+      throw new Error(response.data?.error || '초안이 저장되지 않았습니다.');
     }
     return extractNoticeCandidateDetail(response.data);
   },
