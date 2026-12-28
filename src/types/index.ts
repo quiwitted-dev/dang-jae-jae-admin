@@ -417,7 +417,34 @@ export interface NoticeCandidateUpdateItem {
   [key: string]: unknown;
 }
 
+/** 저장값과 들어온 고시의 앞뒤 비교. storedDate 는 고시일·심의일·입력일 가운데 storedDateLabel 이 말하는 날짜다. */
+export interface OlderNoticeField {
+  field: string;
+  label: string;
+  storedValue: string | number | null;
+  storedSource: string;
+  storedDate: string | null;
+  storedDateLabel: string | null;
+  incomingValue: string | number | null;
+  reason?: string;
+}
+
+export interface OlderNoticeCheck {
+  noticeDate: string | null;
+  noticeDateLabel: string;
+  /** true 이면 confirmOlderNotice 없이 보낸 반영을 서버가 거절한다 */
+  needsConfirmation: boolean;
+  sites: {
+    publicRenovationDataId: string;
+    originalId: string | null;
+    projectName: string | null;
+    newer: OlderNoticeField[];
+    unknown: OlderNoticeField[];
+  }[];
+}
+
 export interface NoticeCandidate {
+  sourceDateNotice?: OlderNoticeCheck | null;
   id: string;
   status: NoticeCandidateStatus;
   source?: string;

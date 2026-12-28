@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowPathIcon, ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline';
-import { seoulNoticeCandidatesApi } from '../../api';
+import { readOlderNoticeRefusal, seoulNoticeCandidatesApi } from '../../api';
 import DataTable from '../../components/DataTable';
 import useDebounce from '../../lib/useDebounce';
 import type {
@@ -8,6 +8,7 @@ import type {
   NoticeCandidateApplyResult,
   NoticeCandidateStatus,
   NoticeCandidateUpdateItem,
+  OlderNoticeCheck,
 } from '../../types';
 import NoticeDetectDetailModal, {
   collectUpdateItems,
@@ -192,20 +193,26 @@ const NoticeDetectPage: React.FC = () => {
     setDetailError(null);
   };
 
+  /** 저장값이 더 새 값이라 서버가 반영하지 않았으면 그 비교 내용을 돌려준다. 확인 창은 상세 화면이 띄운다. */
   const handleUpdateStatus = async (
     id: string,
     status: NoticeCandidateStatus,
-    options: { content?: string; updates?: NoticeCandidateUpdateItem[] } = {}
-  ) => {
+    options: {
+      content?: string;
+      updates?: NoticeCandidateUpdateItem[];
+      confirmOlderNotice?: boolean;
+    } = {}
+  ): Promise<OlderNoticeCheck | null> => {
     const confirmMessage =
       status === 'APPLIED'
         ? `화면에 확인한 사업·변경값을 사이트에 반영할까요?\n\n단계/세대수/층수/면적 등이 DB에 저장됩니다.`
         : `이 항목을 "${statusLabelMap[status]}"(으)로 변경하시겠습니까?`;
 
-    if (!confirm(confirmMessage)) return;
+    if (!options.confirmOlderNotice && !confirm(confirmMessage)) return null;
 
     setUpdatingId(id);
     setError(null);
+    setDetailError(null);
     try {
       const result = await seoulNoticeCandidatesApi.updateStatus(id, status, options);
       await fetchCandidates();
@@ -239,6 +246,9 @@ const NoticeDetectPage: React.FC = () => {
         }
       }
     } catch (err: any) {
+      const refused = readOlderNoticeRefusal(err);
+      if (refused) return refused;
+
       const httpStatus = err?.response?.status;
       const isNetworkError =
         err?.code === 'ECONNABORTED' ||
@@ -257,6 +267,7 @@ const NoticeDetectPage: React.FC = () => {
     } finally {
       setUpdatingId(null);
     }
+    return null;
   };
 
   return (

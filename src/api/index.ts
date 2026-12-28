@@ -31,6 +31,7 @@ import type {
   NoticeCandidateUpdateResponse,
   NoticeSiteSearchItem,
   NoticeSiteSearchResponse,
+  OlderNoticeCheck,
   InquiryCategory,
   InquiryStatus,
   InquiryListResponse,
@@ -832,6 +833,13 @@ const extractApplyResult = (
   return null;
 };
 
+/** 저장값이 더 새 값이라 서버가 반영을 거절한 응답(409)이면 비교 내용을 돌려준다 */
+export const readOlderNoticeRefusal = (error: unknown): OlderNoticeCheck | null => {
+  if (!axios.isAxiosError(error) || error.response?.status !== 409) return null;
+  const data = error.response.data;
+  return data?.code === 'OLDER_NOTICE_CONFIRMATION_REQUIRED' ? data.sourceDateNotice ?? null : null;
+};
+
 // 서울 공고 탐지 후보 API
 export const seoulNoticeCandidatesApi = {
   getCandidates: async (params: {
@@ -896,6 +904,7 @@ export const seoulNoticeCandidatesApi = {
       content?: string;
       updates?: NoticeCandidateUpdateItem[];
       parse?: boolean;
+      confirmOlderNotice?: boolean;
     } = {}
   ): Promise<{
     candidate: NoticeCandidate | null;
@@ -910,6 +919,7 @@ export const seoulNoticeCandidatesApi = {
         ...(options.content != null ? { content: options.content, text: options.content } : {}),
         ...(options.updates ? { updates: options.updates } : {}),
         ...(options.parse ? { parse: true, reparse: true, action: 'parse' } : {}),
+        ...(options.confirmOlderNotice ? { confirmOlderNotice: true } : {}),
       },
       { timeout: status === 'APPLIED' || options.parse ? 180000 : 30000 }
     );
@@ -926,7 +936,8 @@ export const seoulNoticeCandidatesApi = {
   /** 반영완료 뒤 사업장 이름과 진행단계만 고친다 */
   correctAppliedLabel: async (
     id: string,
-    updates: NoticeCandidateUpdateItem[]
+    updates: NoticeCandidateUpdateItem[],
+    options: { confirmOlderNotice?: boolean } = {}
   ): Promise<{
     candidate: NoticeCandidate | null;
     applyResult: NoticeCandidateApplyResult | null;
@@ -938,6 +949,7 @@ export const seoulNoticeCandidatesApi = {
         status: 'APPLIED',
         correctLabel: true,
         updates,
+        ...(options.confirmOlderNotice ? { confirmOlderNotice: true } : {}),
       },
       { timeout: 60000 }
     );
