@@ -10,9 +10,7 @@ import type {
   NoticeCandidateUpdateItem,
   OlderNoticeCheck,
 } from '../../types';
-import NoticeDetectDetailModal, {
-  collectUpdateItems,
-} from './NoticeDetectDetailModal';
+import NoticeDetectDetailModal from './NoticeDetectDetailModal';
 
 const PAGE_SIZE = 20;
 const SEARCH_FETCH_LIMIT = 100;
@@ -205,7 +203,7 @@ const NoticeDetectPage: React.FC = () => {
   ): Promise<OlderNoticeCheck | null> => {
     const confirmMessage =
       status === 'APPLIED'
-        ? `화면에 확인한 사업·변경값을 사이트에 반영할까요?\n\n단계/세대수/층수/면적 등이 DB에 저장됩니다.`
+        ? `화면에 보이는 사업·변경값을 사이트에 저장할까요?\n\n지운 사업과 비워 둔 칸은 저장하지 않고 지금 값을 그대로 둡니다.`
         : `이 항목을 "${statusLabelMap[status]}"(으)로 변경하시겠습니까?`;
 
     if (!options.confirmOlderNotice && !confirm(confirmMessage)) return null;
@@ -232,15 +230,11 @@ const NoticeDetectPage: React.FC = () => {
           }
         );
         if (appliedCount === 0) {
-          const message =
-            '반영 요청은 처리됐지만 사이트 사업장은 0건 변경됐습니다. 상세에서 이름·단계 저장으로 다시 반영해 주세요.';
-          setError(message);
-          setDetailError(message);
-          alert(message);
+          alert('바뀐 값이 없습니다. 화면의 값이 이미 사이트에 저장된 값과 같습니다.');
         } else {
           alert(
             appliedCount != null
-              ? `반영 완료: ${appliedCount}개 사업 적용`
+              ? `반영 완료: ${appliedCount}개 사업을 저장했습니다. 바뀐 값은 상세의 반영 결과에 있습니다.`
               : result.message || '사이트 반영이 완료되었습니다.'
           );
         }
@@ -276,7 +270,7 @@ const NoticeDetectPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">탐지리스트</h1>
           <p className="text-gray-600 mt-1">
-            공고 자동 탐지 후, 원문 내용을 보완·확인한 다음 사이트에 반영합니다.
+            공고 자동 탐지 후, 내용을 확인하고 고친 다음 사이트에 반영합니다.
           </p>
         </div>
         <button
@@ -293,8 +287,8 @@ const NoticeDetectPage: React.FC = () => {
         <p className="font-medium">사용 방법</p>
         <ol className="mt-1 list-decimal space-y-1 pl-5">
           <li>자동 탐지된 공고의 <strong>상세</strong>를 엽니다.</li>
-          <li>원문 텍스트 붙여넣기 또는 문서 업로드 후 <strong>원문 저장·파싱</strong>합니다.</li>
-          <li>사업/단계/세대수·층수·면적 값을 확인·수정한 뒤 <strong>반영하기</strong>를 누릅니다.</li>
+          <li>원문을 보고 사업/단계/세대수·층수·면적 값을 확인하고 직접 고칩니다. 나중에 이어서 하려면 <strong>초안 저장</strong>을 누릅니다.</li>
+          <li><strong>반영하기</strong>를 누르면 화면에 보이는 값이 그대로 사이트에 저장됩니다.</li>
         </ol>
       </div>
 
@@ -365,7 +359,7 @@ const NoticeDetectPage: React.FC = () => {
             {
               header: '반영 후보',
               accessor: (row) => {
-                const count = collectUpdateItems(row).length;
+                const count = row.updates?.length ?? 0;
                 return count > 0 ? `${count}개 사업` : '상세에서 보완';
               },
             },
