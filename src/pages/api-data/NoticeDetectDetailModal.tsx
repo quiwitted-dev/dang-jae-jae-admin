@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowPathIcon, ArrowTopRightOnSquareIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
-import { apiDataApi, seoulNoticeCandidatesApi } from '../../api';
+import { apiDataApi, readOlderNoticeRefusal, seoulNoticeCandidatesApi } from '../../api';
 import Modal from '../../components/Modal';
 import useDebounce from '../../lib/useDebounce';
 import type {
@@ -10,7 +10,9 @@ import type {
   NoticeCandidateUpdateItem,
   NoticeFieldDiff,
   NoticeSiteSearchItem,
+  OlderNoticeCheck,
 } from '../../types';
+import { OlderNoticeDialog, OlderNoticePanel } from './OlderNoticeWarning';
 
 const FIELD_LABELS: Record<string, string> = {
   newConstructionUnits: '신축세대수',
@@ -32,6 +34,15 @@ const FIELD_LABELS: Record<string, string> = {
   rentalUnits40To50M2: '40~50㎡ 임대',
   rentalUnitsOver50M2: '50㎡ 초과 임대',
   ownerCount: '토지등소유자',
+};
+
+const WARNING_FIELD_LABELS: Record<string, string> = {
+  ...FIELD_LABELS,
+  currentStage: '진행단계',
+  usageZone: '용도지역',
+  mainUsage: '주용도',
+  constructionPlanNotes: '건축계획 비고',
+  noticeContent: '고시 내용',
 };
 
 const VISION_ROWS: { key: string; label: string }[] = [
@@ -331,8 +342,12 @@ interface NoticeDetectDetailModalProps {
   onStatusChange: (
     id: string,
     status: NoticeCandidateStatus,
-    options?: { content?: string; updates?: NoticeCandidateUpdateItem[] }
-  ) => Promise<void>;
+    options?: {
+      content?: string;
+      updates?: NoticeCandidateUpdateItem[];
+      confirmOlderNotice?: boolean;
+    }
+  ) => Promise<OlderNoticeCheck | null>;
 }
 
 const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
@@ -359,6 +374,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   const [matchingSite, setMatchingSite] = useState(false);
   const [creatingSite, setCreatingSite] = useState(false);
   const [hydrating, setHydrating] = useState(false);
+  const [olderNotice, setOlderNotice] = useState<{ check: OlderNoticeCheck; action: 'apply' | 'label' } | null>(null);
 
   const loadedCandidateId = useRef<string | null>(null);
   const errorRef = useRef<HTMLDivElement>(null);
@@ -384,6 +400,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     setUpdates((prev) => (sameCandidate && !next.some(isLinked) && prev.some(isLinked) ? prev : next));
     setLocalError(null);
     setHydrating(false);
+    setOlderNotice(null);
     if (!sameCandidate) {
       setSiteQuery('');
       setSiteResults([]);
@@ -621,18 +638,41 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     }
   };
 
-  const handleSaveLabel = async () => {
+  const handleApply = async (confirmed = false) => {
+    const linkedIds = new Set(updates.filter(isLinked).map((item) => String(item.publicRenovationDataId)));
+    const known = candidate.sourceDateNotice;
+    // 화면에서 사업지를 바꿨으면 미리 받은 비교가 맞지 않는다. 그때는 서버가 다시 비교해 돌려준다.
+    if (
+      !confirmed &&
+      known?.needsConfirmation &&
+      known.sites.every((site) => linkedIds.has(site.publicRenovationDataId))
+    ) {
+      setOlderNotice({ check: known, action: 'apply' });
+      return;
+    }
+    const refused = await onStatusChange(candidate.id, 'APPLIED', {
+      content,
+      updates: dedupeUpdateItems(updates),
+      confirmOlderNotice: confirmed,
+    });
+    setOlderNotice(refused ? { check: refused, action: 'apply' } : null);
+  };
+
+  const handleSaveLabel = async (confirmed = false) => {
     const linked = updates.filter(isLinked);
     if (!linked.length) {
       setLocalError('연결된 사업장이 없습니다. 위 검색창에서 사업지를 먼저 골라 주세요.');
       return;
     }
-    if (!window.confirm('사업장 이름과 반영 단계를 수정할까요?\n세대수 등 다른 숫자는 바뀌지 않습니다.')) return;
+    if (!confirmed && !window.confirm('사업장 이름과 반영 단계를 수정할까요?\n세대수 등 다른 숫자는 바뀌지 않습니다.')) return;
     setSavingLabel(true);
     setLocalError(null);
     try {
       const uniqueUpdates = dedupeUpdateItems(updates);
-      const result = await seoulNoticeCandidatesApi.correctAppliedLabel(candidate.id, uniqueUpdates);
+      const result = await seoulNoticeCandidatesApi.correctAppliedLabel(candidate.id, uniqueUpdates, {
+        confirmOlderNotice: confirmed,
+      });
+      setOlderNotice(null);
       if (result.candidate) {
         onCandidateChange(result.candidate);
         const saved = toEditableUpdates(result.candidate);
@@ -655,6 +695,9 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
       }
       alert(result.message || '이름과 단계를 수정했습니다.');
     } catch (err: any) {
+      const refused = readOlderNoticeRefusal(err);
+      setOlderNotice(refused ? { check: refused, action: 'label' } : null);
+      if (refused) return;
       setLocalError(err?.response?.data?.error || err?.message || '이름·단계 수정에 실패했습니다.');
     } finally {
       setSavingLabel(false);
@@ -720,7 +763,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
             <button
               type="button"
               disabled={busy}
-              onClick={handleSaveLabel}
+              onClick={() => handleSaveLabel()}
               className="px-4 py-2 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
             >
               {savingLabel ? '저장 중...' : '이름·단계 저장'}
@@ -730,12 +773,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
             <button
               type="button"
               disabled={busy || !canApply}
-              onClick={() =>
-                onStatusChange(candidate.id, 'APPLIED', {
-                  content,
-                  updates: dedupeUpdateItems(updates),
-                })
-              }
+              onClick={() => handleApply()}
               className="px-4 py-2 text-sm bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50"
             >
               {updating ? '반영 중...' : '반영하기'}
@@ -844,6 +882,10 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
               {hydrating ? ' · 기존 사업지 상세를 불러오는 중' : ''}
             </h4>
           </div>
+
+          {candidate.status !== 'APPLIED' && candidate.sourceDateNotice && (
+            <OlderNoticePanel check={candidate.sourceDateNotice} fieldLabels={WARNING_FIELD_LABELS} />
+          )}
 
           {vision?.isHousingProject === false ? (
             <div className="mb-3 rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
@@ -1105,6 +1147,13 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
           </button>
         </div>
       </div>
+      <OlderNoticeDialog
+        check={olderNotice?.check ?? null}
+        fieldLabels={WARNING_FIELD_LABELS}
+        busy={updating || savingLabel}
+        onCancel={() => setOlderNotice(null)}
+        onConfirm={() => (olderNotice?.action === 'label' ? handleSaveLabel(true) : handleApply(true))}
+      />
     </Modal>
   );
 };
