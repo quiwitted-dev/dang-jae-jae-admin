@@ -8,9 +8,12 @@ import type {
   NoticeCandidateApplyResult,
   NoticeCandidateStatus,
   NoticeCandidateUpdateItem,
+  NoticeCreatedSite,
+  NoticeNewSiteInput,
   NoticeSiteSearchItem,
   OlderNoticeCheck,
 } from '../../types';
+import NewSiteForm from './NewSiteForm';
 import { OlderNoticeDialog, OlderNoticePanel } from './OlderNoticeWarning';
 import {
   EDITABLE_FIELD_KEYS,
@@ -163,6 +166,9 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   const [matchingSite, setMatchingSite] = useState(false);
   const [creatingSite, setCreatingSite] = useState(false);
   const [hydrating, setHydrating] = useState(false);
+  /** 신규 사업장을 만들 행. -1이면 행을 새로 더한다. */
+  const [newSiteRow, setNewSiteRow] = useState<number | null>(null);
+  const [createdSite, setCreatedSite] = useState<NoticeCreatedSite | null>(null);
   /** 창을 연 뒤 화면에서 값을 바꿨는지. 바꿨으면 오래된 고시 비교를 서버가 다시 한다. */
   const [changed, setChanged] = useState(false);
   const [olderNotice, setOlderNotice] = useState<{ check: OlderNoticeCheck; action: 'apply' | 'label' } | null>(null);
@@ -197,9 +203,11 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     setLocalError(null);
     setHydrating(false);
     setOlderNotice(null);
+    setNewSiteRow(null);
     if (!sameCandidate) {
       setSiteQuery('');
       setSiteResults([]);
+      setCreatedSite(null);
     }
 
     const hydrate = async () => {
@@ -272,8 +280,14 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     setUpdates((prev) => prev.map((row, i) => (i === index ? edit(row) : row)));
   };
 
+  const source = String(candidate.source || '').toUpperCase();
+  // 지번까지 판독한 서울시보 고시는 기존 방식대로 판독 수치로 바로 만든다.
+  const quickSiboCreate = source === 'SIBO' && vision?.isHousingProject === true && !!vision.dong && !!vision.jibeon;
+  const canCreateSite = !isApplied && !quickSiboCreate && vision?.isHousingProject !== false;
+
   const removeUpdate = (index: number) => {
     setChanged(true);
+    setNewSiteRow(null);
     setUpdates((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -294,6 +308,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
   };
 
   const chooseSite = async (site: NoticeSiteSearchItem) => {
+    setNewSiteRow(null);
     if (isApplied && canApply) {
       setLocalError('이미 사업장이 연결된 반영완료 고시입니다. 이름과 단계만 고칠 수 있습니다.');
       return;
@@ -303,7 +318,6 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
       return;
     }
     const detected = updates.filter((row) => !row.added);
-    const source = String(candidate.source || '').toUpperCase();
     // 이 고시의 사업장을 정하는 경우에만 서버가 판독 수치를 다시 붙인다. 함께 고칠 다른 사업장은 화면에서 행만 더한다.
     const isNoticeSite =
       !isApplied &&
@@ -350,6 +364,77 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
     } finally {
       setCreatingSite(false);
     }
+  };
+
+  const createNewSite = async (input: NoticeNewSiteInput, confirmDuplicate: boolean) => {
+    setCreatingSite(true);
+    setLocalError(null);
+    try {
+      const result = await seoulNoticeCandidatesApi.createNewSite(
+        candidate.id,
+        { ...input, rowIndex: newSiteRow ?? -1, confirmDuplicate },
+        toRequestRows(updates),
+        editedContent
+      );
+      setNewSiteRow(null);
+      setCreatedSite(result.createdSite);
+      setSiteQuery('');
+      setSiteResults([]);
+      await showLinkedCandidate(result.candidate, readRows(result.candidate));
+    } finally {
+      setCreatingSite(false);
+    }
+  };
+
+  const chooseExistingSite = async (site: NoticeSiteSearchItem) => {
+    const target = newSiteRow != null && newSiteRow >= 0 ? updates[newSiteRow] : null;
+    if (!target || updates.filter((row) => !isLinked(row)).length < 2) {
+      await chooseSite(site);
+      return;
+    }
+    // 연결 안 된 행이 여럿이면 지금 폼을 연 행에 연결한다.
+    setNewSiteRow(null);
+    if (updates.some((row) => isLinked(row) && String(row.publicRenovationDataId) === String(site.id))) {
+      setLocalError('이미 아래에 있는 사업장입니다.');
+      return;
+    }
+    setMatchingSite(true);
+    try {
+      const [linked] = linkByHand([target], site);
+      await showRows(updates.map((row) => (row === target ? linked : row)));
+    } finally {
+      setMatchingSite(false);
+    }
+  };
+
+  const newSiteButton = (index: number) => (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => setNewSiteRow(index)}
+      className="mt-2 mb-2 inline-flex items-center px-3 py-2 text-sm border border-blue-500 bg-white text-blue-700 rounded-md hover:bg-blue-50 disabled:opacity-50"
+    >
+      <PlusIcon className="h-4 w-4 mr-2" />
+      신규 사업장 추가
+    </button>
+  );
+
+  const newSiteForm = (index: number) => {
+    const row = index >= 0 ? updates[index] : undefined;
+    const name = row ? rowName(row).trim() : '';
+    // 직접 적은 이름이나 통합심의 안건 이름을 먼저 쓴다. 그 밖의 행 이름은 고시 제목이라 서버 추천을 쓴다.
+    const perRow = row && (isEdited(row, 'projectName') || (source === 'IR_PRESS' && name));
+    return (
+      <NewSiteForm
+        candidateId={candidate.id}
+        rowName={perRow ? name : undefined}
+        rowDistrict={row?.district || undefined}
+        busy={busy}
+        onCreate={createNewSite}
+        onChooseExisting={chooseExistingSite}
+        onCancel={() => setNewSiteRow(null)}
+      />
+    );
   };
 
   const handleReadTextFile = async (file: File | null) => {
@@ -722,7 +807,7 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
             {!siteSearching && debouncedSiteQuery.trim().length >= 2 && siteResults.length === 0 && (
               <p className="mt-1 text-xs text-gray-500">검색 결과가 없습니다. 아래 버튼으로 새 사업장을 등록할 수 있습니다.</p>
             )}
-            {String(candidate.source || '').toUpperCase() === 'SIBO' && candidate.status !== 'APPLIED' && (
+            {quickSiboCreate && candidate.status !== 'APPLIED' && (
               <button
                 type="button"
                 disabled={busy}
@@ -756,9 +841,23 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
             )}
           </div>
 
+          {createdSite && !isApplied && (
+            <div role="status" className="mb-4 rounded border-l-4 border-green-500 bg-green-100 p-3 text-sm text-green-800">
+              <p className="font-semibold">{createdSite.projectName} 사업장을 추가했습니다.</p>
+              <p className="mt-1">{createdSite.address}</p>
+              <p className="mt-1">아래 단계와 값을 확인한 뒤 「반영하기」를 눌러 주세요.</p>
+              {!createdSite.located && (
+                <p className="mt-1">지도 위치는 아직 찾지 못했습니다. 매일 새벽에 다시 찾습니다.</p>
+              )}
+            </div>
+          )}
+
+          {newSiteRow === -1 && newSiteForm(-1)}
+
           {updates.length === 0 ? (
             <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50 p-4 text-sm text-gray-600">
               아직 반영할 사업이 없습니다. 사업장을 검색해 매칭하거나, 새 사업장으로 등록하세요.
+              {canCreateSite && newSiteRow === null && <div>{newSiteButton(-1)}</div>}
             </div>
           ) : (
             <div className="space-y-4">
@@ -773,9 +872,12 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                       ) : null}
                       {!isLinked(item) && (
                         <p className="text-sm text-red-700">
-                          사업장과 연결되지 않아 이 행은 저장되지 않습니다. 위 검색창에서 사업장을 골라 주세요.
+                          {canCreateSite
+                            ? '사업장과 연결되지 않아 이 행은 저장되지 않습니다. 위 검색창에서 사업장을 고르거나 새로 추가해 주세요.'
+                            : '사업장과 연결되지 않아 이 행은 저장되지 않습니다. 위 검색창에서 사업장을 골라 주세요.'}
                         </p>
                       )}
+                      {canCreateSite && !isLinked(item) && newSiteRow !== index && newSiteButton(index)}
                       <input
                         type="text"
                         value={rowName(item)}
@@ -809,6 +911,8 @@ const NoticeDetectDetailModal: React.FC<NoticeDetectDetailModalProps> = ({
                       <TrashIcon className="h-4 w-4" />
                     </button>
                   </div>
+
+                  {newSiteRow === index && !isLinked(item) && newSiteForm(index)}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
                     <div>

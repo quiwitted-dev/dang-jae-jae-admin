@@ -29,6 +29,9 @@ import type {
   NoticeCandidateStatus,
   NoticeCandidateUpdateItem,
   NoticeCandidateUpdateResponse,
+  NoticeCreatedSite,
+  NoticeNewSiteInput,
+  NoticeNewSiteSuggestion,
   NoticeSiteSearchItem,
   NoticeSiteSearchResponse,
   OlderNoticeCheck,
@@ -841,6 +844,13 @@ export const readOlderNoticeRefusal = (error: unknown): OlderNoticeCheck | null 
   return data?.code === 'OLDER_NOTICE_CONFIRMATION_REQUIRED' ? data.sourceDateNotice ?? null : null;
 };
 
+/** 같은 지번·이름의 사업장이 있어 서버가 새 사업장을 만들지 않았으면 그 목록 */
+export const readSimilarSitesRefusal = (error: unknown): NoticeSiteSearchItem[] | null => {
+  if (!axios.isAxiosError(error) || error.response?.status !== 409) return null;
+  const data = error.response.data;
+  return data?.code === 'SIMILAR_SITE' && Array.isArray(data.similarSites) ? data.similarSites : null;
+};
+
 // 서울 공고 탐지 후보 API
 export const seoulNoticeCandidatesApi = {
   getCandidates: async (params: {
@@ -999,6 +1009,43 @@ export const seoulNoticeCandidatesApi = {
       throw new Error(response.data?.error || '새 사업장 등록에 실패했습니다.');
     }
     return extractNoticeCandidateDetail(response.data);
+  },
+
+  /** 새 사업장 입력 칸에 미리 채울 사업명·자치구·대표지번 */
+  suggestNewSite: async (id: string): Promise<NoticeNewSiteSuggestion> => {
+    const response = await apiClient.get<{ success: boolean; newSite?: NoticeNewSiteSuggestion; error?: string }>(
+      `/api/admin/seoul-notices/candidates/${id}`,
+      { params: { newSite: 1 }, timeout: 40000 }
+    );
+    if (!response.data?.success || !response.data.newSite) {
+      throw new Error(response.data?.error || '신규 사업장 추가 기능이 아직 서버에 배포되지 않았습니다.');
+    }
+    return response.data.newSite;
+  },
+
+  /** 새 사업장을 만들어 rowIndex 행에 연결하고 초안으로 저장한다. rowIndex가 -1이면 행을 더한다. */
+  createNewSite: async (
+    id: string,
+    newSite: NoticeNewSiteInput & { rowIndex: number; confirmDuplicate?: boolean },
+    updates: NoticeCandidateUpdateItem[],
+    content?: string
+  ): Promise<{ candidate: NoticeCandidate; createdSite: NoticeCreatedSite }> => {
+    const response = await apiClient.patch<NoticeCandidateUpdateResponse & { createdSite?: NoticeCreatedSite }>(
+      `/api/admin/seoul-notices/candidates/${id}`,
+      {
+        status: 'REVIEWING',
+        editsMarked: true,
+        updates,
+        newSite,
+        ...(content != null ? { content } : {}),
+      },
+      { timeout: 60000 }
+    );
+    const candidate = extractNoticeCandidateDetail(response.data);
+    if (!response.data?.success || !candidate || !response.data.createdSite) {
+      throw new Error(response.data?.error || '새 사업장을 만들지 못했습니다.');
+    }
+    return { candidate, createdSite: response.data.createdSite };
   },
 
   /** 시보 후보에 사업장을 기억시키고 판독 수치로 변경값을 다시 만든다 */
