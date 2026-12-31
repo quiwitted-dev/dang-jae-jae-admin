@@ -66,7 +66,7 @@ const Modal: React.FC<ModalProps> = ({
                     <XMarkIcon className="h-6 w-6" />
                   </button>
                 </div>
-                <div className="px-6 py-4">{children}</div>
+                <div className="px-6 py-4 max-h-[75vh] overflow-y-auto">{children}</div>
                 {footer && (
                   <div className="px-6 py-3 border-t border-gray-200 bg-gray-50">
                     {footer}

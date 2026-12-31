@@ -41,6 +41,9 @@ const PAGE_SIZE = 20;
 const getBatchDate = (batch: SeoulUpdateBatch) =>
   batch.completedAt || batch.startedAt || batch.createdAt;
 
+const getBatchTitle = (batch: SeoulUpdateBatch) =>
+  batch.fileName || batch.label || batch.sourceLabel || batch.triggeredBy || '업데이트';
+
 const SeoulUpdateHistoryPage: React.FC = () => {
   const [batches, setBatches] = useState<SeoulUpdateBatch[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,12 +117,19 @@ const SeoulUpdateHistoryPage: React.FC = () => {
     setDetailError(null);
   };
 
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const changedCount = (batch: SeoulUpdateBatch) =>
+    (batch.updatedCount ?? 0) + (batch.insertedCount ?? 0) + (batch.deletedCount ?? 0);
+
   return (
     <div className="container mx-auto px-4 py-6">
       <div className="mb-6 flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">업데이트 히스토리</h1>
-          <p className="text-gray-600 mt-1">서울시 정비사업 엑셀 업로드 및 데이터 갱신 이력을 확인합니다.</p>
+          <p className="text-gray-600 mt-1">
+            서울시 정비사업 엑셀 업로드 및 데이터 갱신 이력을 확인합니다.
+            매칭 수는 조회된 사업장 수이고, 수정 수가 실제로 값이 바뀐 사업장 수입니다.
+          </p>
         </div>
         <button
           onClick={fetchBatches}
@@ -138,7 +148,76 @@ const SeoulUpdateHistoryPage: React.FC = () => {
         </div>
       )}
 
-      <div className="bg-white shadow rounded-lg p-6">
+      <div className="md:hidden space-y-3">
+        {loading ? (
+          <div className="bg-white shadow rounded-lg p-6 text-center text-gray-500">불러오는 중...</div>
+        ) : batches.length === 0 ? (
+          <div className="bg-white shadow rounded-lg p-6 text-center text-gray-500">업데이트 이력이 없습니다.</div>
+        ) : (
+          batches.map((batch) => (
+            <button
+              key={batch.id}
+              type="button"
+              onClick={() => openBatchDetail(batch.id)}
+              className="w-full text-left bg-white shadow rounded-lg p-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-medium text-gray-900">{getBatchTitle(batch)}</p>
+                  <p className="text-xs text-gray-500 mt-1">{formatDateTime(getBatchDate(batch))}</p>
+                </div>
+                <span
+                  className={`inline-flex px-2 py-1 rounded-full text-xs font-medium ${
+                    statusBadgeMap[batch.status] || 'bg-gray-100 text-gray-800'
+                  }`}
+                >
+                  {statusLabelMap[batch.status] || batch.status}
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="bg-gray-50 rounded p-2">
+                  <div className="font-semibold text-gray-800">{batch.processedCount ?? 0}</div>
+                  <div className="text-gray-500 mt-0.5">매칭</div>
+                </div>
+                <div className={`rounded p-2 ${changedCount(batch) > 0 ? 'bg-blue-50' : 'bg-gray-50'}`}>
+                  <div className={`font-semibold ${changedCount(batch) > 0 ? 'text-blue-700' : 'text-gray-800'}`}>
+                    {batch.updatedCount ?? 0}
+                  </div>
+                  <div className="text-gray-500 mt-0.5">수정</div>
+                </div>
+                <div className="bg-gray-50 rounded p-2">
+                  <div className="font-semibold text-gray-800">{batch.skippedCount ?? 0}</div>
+                  <div className="text-gray-500 mt-0.5">유지</div>
+                </div>
+              </div>
+            </button>
+          ))
+        )}
+
+        {total > PAGE_SIZE && (
+          <div className="flex items-center justify-between pt-2">
+            <button
+              type="button"
+              onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+              disabled={page === 1}
+              className="px-3 py-2 text-sm border rounded-md disabled:text-gray-400"
+            >
+              이전
+            </button>
+            <span className="text-sm text-gray-600">{page} / {totalPages}</span>
+            <button
+              type="button"
+              onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))}
+              disabled={page >= totalPages}
+              className="px-3 py-2 text-sm border rounded-md disabled:text-gray-400"
+            >
+              다음
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="hidden md:block bg-white shadow rounded-lg p-6">
         <DataTable
           columns={[
             {
@@ -154,12 +233,22 @@ const SeoulUpdateHistoryPage: React.FC = () => {
               ),
             },
             {
-              header: '파일명',
-              accessor: (row) => row.fileName || '-',
+              header: '작업',
+              accessor: (row) => getBatchTitle(row),
             },
             {
-              header: '처리',
+              header: '매칭',
               accessor: (row) => row.processedCount ?? 0,
+              className: 'text-right',
+            },
+            {
+              header: '수정',
+              accessor: (row) => row.updatedCount ?? 0,
+              className: 'text-right',
+            },
+            {
+              header: '추가',
+              accessor: (row) => row.insertedCount ?? 0,
               className: 'text-right',
             },
             {
@@ -168,13 +257,9 @@ const SeoulUpdateHistoryPage: React.FC = () => {
               className: 'text-right',
             },
             {
-              header: '무시',
-              accessor: (row) => row.ignoredCount ?? 0,
+              header: '유지',
+              accessor: (row) => row.skippedCount ?? 0,
               className: 'text-right',
-            },
-            {
-              header: '실행자',
-              accessor: (row) => row.triggeredBy || '-',
             },
             {
               header: '완료 시각',
@@ -198,7 +283,7 @@ const SeoulUpdateHistoryPage: React.FC = () => {
         isOpen={!!selectedBatchId}
         onClose={closeBatchDetail}
         title="배치 상세"
-        size="xl"
+        size="2xl"
       >
         {detailLoading && (
           <div className="flex items-center justify-center py-10 text-gray-500">
@@ -215,7 +300,7 @@ const SeoulUpdateHistoryPage: React.FC = () => {
 
         {!detailLoading && !detailError && batchDetail && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-4 text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
               <div>
                 <p className="text-gray-500">상태</p>
                 <p className="font-medium mt-1">
@@ -229,8 +314,8 @@ const SeoulUpdateHistoryPage: React.FC = () => {
                 </p>
               </div>
               <div>
-                <p className="text-gray-500">파일명</p>
-                <p className="font-medium mt-1">{batchDetail.fileName || '-'}</p>
+                <p className="text-gray-500">작업</p>
+                <p className="font-medium mt-1">{getBatchTitle(batchDetail)}</p>
               </div>
               <div>
                 <p className="text-gray-500">시작</p>
@@ -241,8 +326,8 @@ const SeoulUpdateHistoryPage: React.FC = () => {
                 <p className="font-medium mt-1">{formatDateTime(batchDetail.completedAt)}</p>
               </div>
               <div>
-                <p className="text-gray-500">실행자</p>
-                <p className="font-medium mt-1">{batchDetail.triggeredBy || '-'}</p>
+                <p className="text-gray-500">실행</p>
+                <p className="font-medium mt-1">{batchDetail.sourceLabel || batchDetail.triggeredBy || '-'}</p>
               </div>
               <div>
                 <p className="text-gray-500">출처</p>
@@ -250,23 +335,27 @@ const SeoulUpdateHistoryPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-4 text-center">
-              <div className="bg-blue-50 rounded-lg p-4">
-                <div className="text-2xl font-bold text-blue-700">{batchDetail.processedCount ?? 0}</div>
-                <div className="text-xs text-blue-600 mt-1">처리</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+              <div className="bg-gray-50 rounded-lg p-3">
+                <div className="text-2xl font-bold text-gray-800">{batchDetail.processedCount ?? 0}</div>
+                <div className="text-xs text-gray-600 mt-1">매칭</div>
               </div>
-              <div className="bg-red-50 rounded-lg p-4">
+              <div className="bg-blue-50 rounded-lg p-3">
+                <div className="text-2xl font-bold text-blue-700">{batchDetail.updatedCount ?? 0}</div>
+                <div className="text-xs text-blue-600 mt-1">수정</div>
+              </div>
+              <div className="bg-green-50 rounded-lg p-3">
+                <div className="text-2xl font-bold text-green-700">{batchDetail.insertedCount ?? 0}</div>
+                <div className="text-xs text-green-600 mt-1">추가</div>
+              </div>
+              <div className="bg-red-50 rounded-lg p-3">
                 <div className="text-2xl font-bold text-red-700">{batchDetail.deletedCount ?? 0}</div>
                 <div className="text-xs text-red-600 mt-1">삭제</div>
-              </div>
-              <div className="bg-gray-50 rounded-lg p-4">
-                <div className="text-2xl font-bold text-gray-700">{batchDetail.ignoredCount ?? 0}</div>
-                <div className="text-xs text-gray-600 mt-1">무시</div>
               </div>
             </div>
 
             {batchDetail.errorMessage && (
-              <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded text-sm">
+              <div className="bg-amber-50 border border-amber-200 text-amber-800 p-4 rounded text-sm">
                 {batchDetail.errorMessage}
               </div>
             )}
@@ -282,33 +371,33 @@ const SeoulUpdateHistoryPage: React.FC = () => {
               </div>
             )}
 
-            {batchDetail.changes && batchDetail.changes.length > 0 && (
-              <div>
-                <h4 className="text-sm font-medium text-gray-900 mb-3">변경 내역</h4>
-                <div className="max-h-64 overflow-y-auto border border-gray-200 rounded-lg">
-                  <table className="min-w-full divide-y divide-gray-200 text-sm">
-                    <thead className="bg-gray-50">
-                      <tr>
-                        <th className="px-4 py-2 text-left font-medium text-gray-500">작업</th>
-                        <th className="px-4 py-2 text-left font-medium text-gray-500">사업번호</th>
-                        <th className="px-4 py-2 text-left font-medium text-gray-500">사업명</th>
-                        <th className="px-4 py-2 text-left font-medium text-gray-500">메모</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-200">
-                      {batchDetail.changes.map((change, index) => (
-                        <tr key={index}>
-                          <td className="px-4 py-2">{actionLabelMap[change.action] || change.action}</td>
-                          <td className="px-4 py-2">{change.businessNumber || '-'}</td>
-                          <td className="px-4 py-2">{change.projectName || '-'}</td>
-                          <td className="px-4 py-2">{change.message || '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+            <div>
+              <h4 className="text-sm font-medium text-gray-900 mb-3">변경 내역</h4>
+              {batchDetail.changes && batchDetail.changes.length > 0 ? (
+                <div className="space-y-3">
+                  {batchDetail.changes.map((change, index) => (
+                    <div key={index} className="border border-gray-200 rounded-lg p-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="font-medium text-gray-900">{change.projectName || '사업장명 없음'}</p>
+                        <span className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-700">
+                          {actionLabelMap[change.action] || change.action}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-500 mt-1">{change.businessNumber || '-'}</p>
+                      <p className="text-sm text-gray-700 mt-2 whitespace-pre-wrap break-words">
+                        {change.message || '변경 필드 기록이 없습니다.'}
+                      </p>
+                    </div>
+                  ))}
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 text-sm text-gray-600">
+                  {(batchDetail.updatedCount ?? 0) + (batchDetail.insertedCount ?? 0) + (batchDetail.deletedCount ?? 0) > 0
+                    ? `수정 ${batchDetail.updatedCount ?? 0}건, 추가 ${batchDetail.insertedCount ?? 0}건, 삭제 ${batchDetail.deletedCount ?? 0}건이 기록되었지만 사업장별 변경 목록이 비어 있습니다.`
+                    : `이번 실행에서 값이 바뀐 사업장은 없습니다. 매칭 ${batchDetail.processedCount ?? 0}건은 조회만 되었고, 기존 값은 그대로 유지되었습니다.`}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </Modal>

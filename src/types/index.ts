@@ -333,17 +333,34 @@ export interface SeoulUpdateBatch {
   id: string;
   status: string;
   source?: string;
+  sourceLabel?: string;
+  label?: string;
   fileName?: string;
   processedCount?: number;
   deletedCount?: number;
   ignoredCount?: number;
   insertedCount?: number;
   updatedCount?: number;
+  skippedCount?: number;
   startedAt?: string;
   completedAt?: string;
   createdAt?: string;
   triggeredBy?: string;
   errorMessage?: string;
+  stats?: {
+    matched?: number;
+    updated?: number;
+    deleted?: number;
+    inserted?: number;
+    ignored?: number;
+    skipped?: number;
+    unmatched?: number;
+    created?: number;
+    changedZones?: number;
+    partialCrawl?: boolean;
+    skippedKnownDeadCafes?: number;
+    [key: string]: unknown;
+  };
 }
 
 export interface SeoulUpdateChange {
@@ -353,8 +370,23 @@ export interface SeoulUpdateChange {
   message?: string;
 }
 
+export interface SeoulUpdateEntry {
+  id?: string;
+  originalId?: string | null;
+  projectName?: string | null;
+  renovationZoneName?: string | null;
+  changeType?: string;
+  changes?: Array<{
+    field?: string;
+    label?: string;
+    before?: string | null;
+    after?: string | null;
+  }>;
+}
+
 export interface SeoulUpdateBatchDetail extends SeoulUpdateBatch {
   changes?: SeoulUpdateChange[];
+  entries?: SeoulUpdateEntry[];
   errors?: string[];
 }
 
