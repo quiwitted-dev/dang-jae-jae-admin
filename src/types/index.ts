@@ -620,6 +620,29 @@ export interface NoticeSiteSearchItem {
   [key: string]: unknown;
 }
 
+/** 맞는 사업장이 없을 때 새로 만들 서울 사업장 */
+export interface NoticeNewSiteInput {
+  projectName: string;
+  district: string;
+  representativeLot: string;
+  projectType: string;
+}
+
+export interface NoticeNewSiteSuggestion extends NoticeNewSiteInput {
+  lotSource: 'body' | 'title' | null;
+  lookupFailed: boolean;
+  districts: string[];
+  projectTypes: string[];
+}
+
+export interface NoticeCreatedSite {
+  id: string;
+  originalId: string;
+  projectName: string;
+  address: string;
+  located: boolean;
+}
+
 export interface NoticeSiteSearchResponse {
   success?: boolean;
   sites?: NoticeSiteSearchItem[];
